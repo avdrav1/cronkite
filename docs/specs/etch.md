@@ -69,7 +69,7 @@ Every change undoes and redoes: strokes, erasing, fills, shapes, text, crop, res
 
 | Keys | Command |
 | --- | --- |
-| Ctrl+N, Ctrl+O | New, Open |
+| Ctrl+N, Ctrl+O, Ctrl+Shift+V | New, Open, New from Clipboard |
 | Ctrl+S, Ctrl+Shift+S, Ctrl+Shift+E | Save, Save As, Export |
 | Ctrl+Z; Ctrl+Shift+Z or Ctrl+Y | Undo; Redo |
 | Ctrl+X, Ctrl+C, Ctrl+V | Cut, Copy, Paste |
@@ -178,9 +178,10 @@ Built so far (ETCH-21 to ETCH-25):
 
 ## ET4: screenshot markup
 
-Built so far (ETCH-27):
+Built so far (ETCH-27, ETCH-28):
 
 - **Standard input.** `etch -` reads an image (PNG, JPEG, or BMP, told by its content) from standard input to its end, off the UI thread while its window says "Opening…", so a screenshot tool pipes straight in: `grim - | etch -`, `grim -g "$(slurp)" - | etch -`. The image is in no file, so its window is Untitled and unsaved from the start ("• Untitled"): Save asks where, closing asks first, undo never clears the mark, and it's journaled for crash recovery like any unsaved image. Nothing piped (standard input left on the terminal), nothing read, or bytes that aren't an image Etch opens alert "Cannot open standard input" with the reason, and the window closes. `-` goes with files (`etch - photo.png` opens both); after `--` it's a file named `-`.
+- **New from Clipboard.** File → New from Clipboard (Ctrl+Shift+V) opens the clipboard's image, from Etch or another app, in a new Untitled window at its own size, alpha kept, converted off the UI thread while the window says "Opening…". Like a piped image it's in no file, so it starts unsaved. The item is enabled only while the clipboard offers an image (on Wayland Etch learns what the clipboard holds while one of its windows has the keys); an image over 16384 px a side alerts "Cannot open the clipboard's image" with the reason.
 
 ## Non-goals for V0.1
 

@@ -190,6 +190,7 @@ pub const BINDINGS: &[Binding] = &[
     // File.
     action(M::PRIMARY, "n", "app.new", Accel),
     action(M::PRIMARY, "o", "app.open", Accel),
+    action(M::PRIMARY_SHIFT, "v", "app.new-from-clipboard", Both),
     action(M::PRIMARY, "s", "win.save", Accel),
     action(M::PRIMARY_SHIFT, "s", "win.save-as", Both),
     action(M::PRIMARY_SHIFT, "e", "win.export", Both),
@@ -488,6 +489,7 @@ mod tests {
     const LINUX_ACCELS: &[(&str, &[&str])] = &[
         ("app.new", &["<Control>n"]),
         ("app.open", &["<Control>o"]),
+        ("app.new-from-clipboard", &["<Control><Shift>v"]),
         ("win.save", &["<Control>s"]),
         ("win.save-as", &["<Control><Shift>s"]),
         ("win.export", &["<Control><Shift>e"]),
@@ -690,6 +692,7 @@ mod tests {
         Command::Action(match name {
             "New" => "app.new",
             "Open" => "app.open",
+            "New from Clipboard" => "app.new-from-clipboard",
             "Save" => "win.save",
             "Save As" => "win.save-as",
             "Export" => "win.export",

@@ -1,7 +1,7 @@
 //! Windows: one per image, with the app's menu bar, the tool column, the canvas, and the
-//! colour row and status bar below; opening files (the command line and File → Open), and
-//! standard input (`etch -`), and crashed images again to offer their unsaved pixels back
-//! ([`crate::recovery`]); the New
+//! colour row and status bar below; opening files (the command line and File → Open),
+//! standard input (`etch -`), the clipboard's image (File → New from Clipboard), and
+//! crashed images again to offer their unsaved pixels back ([`crate::recovery`]); the New
 //! Image dialog; and the benchmarks (`--bench-stroke`, `--bench-open`). Saving is
 //! [`crate::saving`]'s.
 
@@ -82,7 +82,11 @@ pub fn install_app_actions(app: &gtk::Application) {
             }
         })
         .build();
-    app.add_action_entries([new, open, open_recent, quit]);
+    let from_clipboard = gio::ActionEntry::builder("new-from-clipboard")
+        .activate(|app: &gtk::Application, _, _| open_clipboard(app))
+        .build();
+    app.add_action_entries([new, open, open_recent, quit, from_clipboard]);
+    follow_clipboard(app);
     let update = suite_ui::chrome::AutoUpdate {
         on: suite_update::automatic(crate::APP),
         keep: |on| suite_update::set_automatic(crate::APP, on),
@@ -104,7 +108,11 @@ pub fn install_app_actions(app: &gtk::Application) {
         append(&menu, items);
         menu
     };
-    let file = menu_of(&[("_New Image…", "app.new"), ("_Open…", "app.open")]);
+    let file = menu_of(&[
+        ("_New Image…", "app.new"),
+        ("New from Clip_board", "app.new-from-clipboard"),
+        ("_Open…", "app.open"),
+    ]);
     file.append_submenu(Some("Open _Recent"), &recent::menu());
     append(
         &file,
@@ -435,6 +443,80 @@ pub fn open_stdin(app: &gtk::Application) {
         eprintln!("etch: cannot open standard input: {error}");
         let _ = gtk::AlertDialog::builder()
             .message("Cannot open standard input")
+            .detail(&error)
+            .buttons(["Close"])
+            .modal(true)
+            .build()
+            .choose_future(Some(&window))
+            .await;
+        window.close();
+    });
+}
+
+/// File → New from Clipboard is enabled while the clipboard offers an image: now, and
+/// each time the clipboard changes (on Wayland the app learns of it while a window of its
+/// has the keys).
+fn follow_clipboard(app: &gtk::Application) {
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+    let clipboard = display.clipboard();
+    let update = {
+        let app = app.downgrade();
+        move |clipboard: &gdk::Clipboard| {
+            let Some(app) = app.upgrade() else {
+                return;
+            };
+            // Another app offers MIME types (image/png): the types GTK can read them as.
+            let image = clipboard
+                .formats()
+                .union_deserialize_types()
+                .contains_type(gdk::Texture::static_type());
+            if let Some(action) = app
+                .lookup_action("new-from-clipboard")
+                .and_downcast::<gio::SimpleAction>()
+            {
+                action.set_enabled(image);
+            }
+        }
+    };
+    update(&clipboard);
+    clipboard.connect_changed(update);
+}
+
+/// File → New from Clipboard (Ctrl+Shift+V): the clipboard's image in a new Untitled
+/// window at its own size, alpha kept, converted off the UI thread while the window says
+/// "Opening…". It's in no file, so the window starts unsaved, as `etch -`'s does. An image
+/// Etch can't hold (over 16384 px a side) alerts, and its window closes.
+fn open_clipboard(app: &gtk::Application) {
+    let Some(display) = gdk::Display::default() else {
+        return;
+    };
+    let window = opening_window(app, &untitled(app));
+    window.present();
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        let error = match display.clipboard().read_texture_future().await {
+            Ok(Some(texture)) => {
+                let t = Instant::now();
+                match gio::spawn_blocking(move || crate::canvas::pasted(&texture)).await {
+                    Ok(Ok((image, _))) => {
+                        let (w, h) = (image.width(), image.height());
+                        let ms = t.elapsed().as_secs_f64() * 1e3;
+                        tracing::info!("opened the clipboard's image: {w}×{h} in {ms:.0} ms");
+                        show(&app, &window, image, None, true, None, None);
+                        return;
+                    }
+                    Ok(Err(e)) => e.to_string(),
+                    Err(_) => "Reading it failed unexpectedly.".to_owned(),
+                }
+            }
+            Ok(None) => "The clipboard holds no image.".to_owned(),
+            Err(e) => format!("It can't be read: {e}."),
+        };
+        eprintln!("etch: cannot open the clipboard's image: {error}");
+        let _ = gtk::AlertDialog::builder()
+            .message("Cannot open the clipboard's image")
             .detail(&error)
             .buttons(["Close"])
             .modal(true)

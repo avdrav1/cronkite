@@ -280,6 +280,13 @@
 #      "Cannot open standard input" ("Nothing came in on it."), and closing the alert ends
 #      etch; t.png cut short alerts that it's a damaged PNG. `cat t.png | etch - c.jpg`
 #      opens both: "• Untitled" and c.jpg.
+# ETCH-28 acceptance: File → New from Clipboard.
+#  33. In `etch`, with text on the clipboard (wl-copy), Ctrl+Shift+V opens nothing: the
+#      item is disabled. With t.png on it (`wl-copy -t image/png`), Ctrl+Shift+V opens a
+#      new window, "• Untitled 2" (no file holds it: unsaved), 400×300, beside Untitled;
+#      with Untitled closed, its red, checkerboard, and blended quarters show on screen,
+#      the conversion logged; Ctrl+W asks to save it, Cancel keeps it; saved
+#      (/tmp/clipped.png) it has t.png's pixels exactly, alpha too.
 # Needs docker. VERBOSE=1 prints the transcript; SHOTS=DIR saves screenshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -1694,6 +1701,28 @@ session() {
   quit
   grep -E "standard input|panicked|CRITICAL" /tmp/stdin.log | sed -E "s/^.* INFO etch::[a-z_]+: //; s/^/log: /"
 
+  echo "== 33 new from clipboard"
+  title() { python3 /tmp/a11y.py text | grep -E "^(• )?(Untitled|Untitled 2|clipped\.png)$" | sort | paste -sd,; }
+  etch >>/tmp/clipnew.log 2>&1 & sleep 3
+  wl-copy "shopping: eggs, milk"; sleep 1
+  keys -M ctrl -M shift v -m shift -m ctrl; sleep 2
+  echo "text: $(title)"
+  wl-copy -t image/png </tmp/t.png; sleep 1
+  keys -M ctrl -M shift v -m shift -m ctrl; sleep 3
+  echo "image: $(title)"; shown image | grep -E "^image: 400×300$"
+  swaymsg "[title=\"^Untitled$\"] focus" >/dev/null; sleep 0.5
+  keys -M ctrl w -m ctrl; sleep 1
+  echo "alone: $(title)"
+  shot clipboard-new; px opened /tmp/shot.png 400 300 | sed "s/^/clip: /"
+  keys -M ctrl w -m ctrl; sleep 1; shown close | grep -E "^close: Save changes to"
+  python3 /tmp/a11y.py press Cancel; sleep 1
+  echo "cancelled: $(pgrep -x etch >/dev/null && echo running) $(title)"
+  keys -M ctrl s -m ctrl; sleep 1.5
+  keys -M ctrl a -m ctrl; keys /tmp/clipped.png; keys -k Return; sleep 3
+  echo "saved: $(title) $(px same /tmp/clipped.png /tmp/t.png)"
+  quit
+  grep -E "clipboard|panicked|CRITICAL" /tmp/clipnew.log | sed -E "s/^.* INFO etch::[a-z_]+: //; s/^/log: /"
+
   echo "== 31 seams"
   # Each way a new etch, its renderer logged: the default one, then cairo (the software
   # renderer of GTK); at output scale 1, then 2, then 1.5.
@@ -2168,6 +2197,19 @@ check "32: a cut-short PNG alerts naming standard input" "32 stdin" "^cut: Canno
 check "32: ... and that it's damaged" "32 stdin" "^cut: It's a damaged or incomplete PNG image"
 check "32: etch - c.jpg opens both" "32 stdin" "^both: (• Untitled,c\.jpg|c\.jpg,• Untitled)$"
 absent "32: no panics" "32 stdin" "^log: .*(panicked|CRITICAL)"
+# ETCH-28: File → New from Clipboard.
+check "33: with text on the clipboard, Ctrl+Shift+V opens nothing" "33 new from clipboard" "^text: Untitled$"
+check "33: with an image on it, Ctrl+Shift+V opens it unsaved beside Untitled" "33 new from clipboard" "^image: Untitled,• Untitled 2$"
+check "33: ... at its own size, 400×300" "33 new from clipboard" "^image: 400×300$"
+check "33: Untitled closed, it stays" "33 new from clipboard" "^alone: • Untitled 2$"
+check "33: ... its opaque half red on screen" "33 new from clipboard" "^clip: red all$"
+check "33: ... its transparent quarter the checkerboard" "33 new from clipboard" "^clip: checker all light 1 grey 1 green 0$"
+check "33: ... its half-transparent quarter blended" "33 new from clipboard" "^clip: blended all$"
+check "33: ... converted off the UI thread, logged" "33 new from clipboard" "^log: opened the clipboard's image: 400×300 in [0-9]+ ms$"
+check "33: closing asks to save it first" "33 new from clipboard" "^close: Save changes to “Untitled 2” before closing\?$"
+check "33: ... and Cancel keeps it" "33 new from clipboard" "^cancelled: running • Untitled 2$"
+check "33: saved, it has t.png's pixels exactly, alpha too" "33 new from clipboard" "^saved: clipped\.png same$"
+absent "33: no panics" "33 new from clipboard" "^log: .*(panicked|CRITICAL)"
 absent "the app logs no errors or panics" "app log" "^etch:|panicked|CRITICAL"
 bench=$(section "8 bench" | sed -n "s/^bench: //p")
 if [ -z "$bench" ]; then echo "FAIL 8: --bench-stroke printed nothing"; fail=1; else
