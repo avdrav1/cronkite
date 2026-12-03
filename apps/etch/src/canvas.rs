@@ -30,7 +30,9 @@ use crate::view::View;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib, graphene, gsk};
-use image_model::{spanning, Color, Document, Floating, Image, Rect, Shape, Tip, Transform};
+use image_model::{
+    spanning, Color, Document, Floating, Image, Rect, Redaction, Shape, Tip, Transform,
+};
 use std::time::Instant;
 
 /// The side of a tile texture, in image pixels.
@@ -721,6 +723,23 @@ impl Canvas {
         if let Some(r) = self.imp().selection.get() {
             self.transform(Transform::Crop(r));
         }
+    }
+
+    /// Image → Redact Selection: text being typed and floating pixels go on the image
+    /// first, then the selection's pixels are redacted `how` as one undo step, the
+    /// selection kept. On the UI thread, as Delete is: an 8K selection takes well under
+    /// 200 ms (image-model's `redacting_8k_takes_under_200_ms`).
+    pub fn redact(&self, how: Redaction) {
+        if self.busy() {
+            return;
+        }
+        self.commit();
+        let Some(r) = self.imp().selection.get() else {
+            return;
+        };
+        let changed = self.with_doc(|d| d.redact(r, how));
+        self.invalidate(changed);
+        self.selection_shown();
     }
 
     /// An Image menu command: text being typed and floating pixels go on the image first,

@@ -11,12 +11,12 @@ use crate::colours;
 use crate::keys;
 use gtk::gio;
 use gtk::prelude::*;
-use image_model::{Anchor, Color, Flip, Resampling, Transform, Turn, MAX_SIDE};
+use image_model::{Anchor, Color, Flip, Redaction, Resampling, Transform, Turn, MAX_SIDE};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// The Image menu, each command's key shown beside it, in sections: crop, resize, rotate,
-/// flip.
+/// The Image menu, each command's key shown beside it, in sections: crop, redact (Pixelate
+/// or Black, [`Redaction`]), resize, rotate, flip.
 pub fn menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let section = |items: &[(&str, &str)]| {
@@ -27,6 +27,12 @@ pub fn menu() -> gio::Menu {
         menu.append_section(None, &section);
     };
     section(&[("_Crop to Selection", "win.crop")]);
+    let redact = gio::Menu::new();
+    redact.append_item(&keys::menu_item("_Pixelate", "win.redact-pixelate"));
+    redact.append_item(&keys::menu_item("_Black", "win.redact-solid"));
+    let section_of_redact = gio::Menu::new();
+    section_of_redact.append_submenu(Some("Re_dact Selection"), &redact);
+    menu.append_section(None, &section_of_redact);
     section(&[
         ("_Resize Image…", "win.resize-image"),
         ("Resize Ca_nvas…", "win.resize-canvas"),
@@ -62,6 +68,10 @@ pub fn add_actions(window: &gtk::ApplicationWindow, canvas: &Canvas) {
     };
     window.add_action_entries([
         action("crop", |_, canvas| canvas.crop()),
+        action("redact-pixelate", |_, canvas| {
+            canvas.redact(Redaction::Pixelate)
+        }),
+        action("redact-solid", |_, canvas| canvas.redact(Redaction::Solid)),
         action("resize-image", ask_resize_image),
         action("resize-canvas", ask_resize_canvas),
     ]);
@@ -73,11 +83,14 @@ pub fn add_actions(window: &gtk::ApplicationWindow, canvas: &Canvas) {
     }));
 }
 
-/// Enables the commands that can run now: none while one runs, Crop to Selection only
-/// with a selection.
+/// Enables the commands that can run now: none while one runs, Crop to Selection and
+/// Redact Selection only with a selection.
 pub fn update(window: &gtk::ApplicationWindow, canvas: &Canvas) {
     let idle = !canvas.busy();
-    enable(window, "crop", idle && canvas.selection_size().is_some());
+    let selected = idle && canvas.selection_size().is_some();
+    enable(window, "crop", selected);
+    enable(window, "redact-pixelate", selected);
+    enable(window, "redact-solid", selected);
     enable(window, "resize-image", idle);
     enable(window, "resize-canvas", idle);
     for (name, _) in TRANSFORMS {

@@ -302,6 +302,16 @@
 #      it: the white around the letters becomes Yellow exactly (#FFF200) and the letters'
 #      black pixels stay black, as many as before (screenshot); one Ctrl+Z takes the whole
 #      stroke back (no yellow, the text as it was), Ctrl+Y gives it back.
+# ETCH-31 acceptance: Redact Selection.
+#  36. `etch secret.png` (400x300, white): "SECRET 4417" typed with the text tool and saved
+#      (the file before). With nothing selected Image → Redact Selection → Pixelate
+#      (Alt+I, D, P) does nothing: the title stays unmarked and the ink the same. The
+#      text selected (S, a drag around it), Pixelate marks the title and on screen leaves
+#      no black text; saved as pixelated.png, the file differs from before only inside
+#      the selection, where each 8-px block is exactly its average from before (the image
+#      is 400 px wide: 8-px blocks). One Ctrl+Z gives the text back (as much black as
+#      before); Black (Alt+I, D, B) saved as blacked.png is opaque black inside the
+#      selection and the same as before outside it.
 # Needs docker. VERBOSE=1 prints the transcript; SHOTS=DIR saves screenshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -641,6 +651,55 @@ elif cmd == "same":
         rs, n, data = p.get_rowstride(), p.get_width() * p.get_n_channels(), p.get_pixels()
         return p.get_width(), p.get_height(), [bytes(data[y * rs:y * rs + n]) for y in range(p.get_height())]
     print("same" if rows(sys.argv[2]) == rows(sys.argv[3]) else "different")
+elif cmd == "changed":
+    # The box of the pixels that differ between BEFORE and AFTER: X Y W H.
+    a, b = GdkPixbuf.Pixbuf.new_from_file(sys.argv[2]), GdkPixbuf.Pixbuf.new_from_file(sys.argv[3])
+    if not a.get_has_alpha():
+        a = a.add_alpha(False, 0, 0, 0)
+    if not b.get_has_alpha():
+        b = b.add_alpha(False, 0, 0, 0)
+    ra, rb, da, db = a.get_rowstride(), b.get_rowstride(), a.get_pixels(), b.get_pixels()
+    xs, ys = [], []
+    for y in range(a.get_height()):
+        for x in range(a.get_width()):
+            if da[y * ra + x * 4:y * ra + x * 4 + 4] != db[y * rb + x * 4:y * rb + x * 4 + 4]:
+                xs.append(x); ys.append(y)
+    print(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+elif cmd == "redaction":
+    # BEFORE and AFTER image files: pixels outside the rectangle X Y W H that changed, and
+    # inside it the BLOCK-px blocks (from its top-left) not exactly what MODE makes:
+    # pixelate, each pixel the block average of BEFORE (colour weighted by alpha, alpha
+    # the mean, rounded); black, opaque black.
+    def rgba(path):
+        p = GdkPixbuf.Pixbuf.new_from_file(path)
+        if not p.get_has_alpha():
+            p = p.add_alpha(False, 0, 0, 0)
+        rs, data = p.get_rowstride(), p.get_pixels()
+        return lambda x, y: tuple(data[y * rs + x * 4:y * rs + x * 4 + 4])
+    before, after = rgba(sys.argv[2]), rgba(sys.argv[3])
+    X, Y, W, H, B = map(int, sys.argv[4:9])
+    mode = sys.argv[9]
+    p = GdkPixbuf.Pixbuf.new_from_file(sys.argv[2])
+    inside = lambda x, y: X <= x < X + W and Y <= y < Y + H
+    outside = sum(1 for y in range(p.get_height()) for x in range(p.get_width())
+                  if not inside(x, y) and before(x, y) != after(x, y))
+    blocks = bad = 0
+    for by in range(Y, Y + H, B):
+        for bx in range(X, X + W, B):
+            cells = [(x, y) for y in range(by, min(by + B, Y + H)) for x in range(bx, min(bx + B, X + W))]
+            if mode == "black":
+                want = (0, 0, 0, 255)
+            else:
+                ps = [before(x, y) for x, y in cells]
+                a = sum(q[3] for q in ps)
+                if a == 0:
+                    want = (0, 0, 0, 0)
+                else:
+                    ch = lambda k: (sum(q[k] * q[3] for q in ps) + a // 2) // a
+                    want = (ch(0), ch(1), ch(2), (a + len(ps) // 2) // len(ps))
+            blocks += 1
+            bad += any(after(x, y) != want for x, y in cells)
+    print(f"outside changed {outside} blocks {blocks} wrong {bad}")
 elif cmd == "menu":
     # The items of the menus open, in order: a popover menu item has no name of its own,
     # but the label it is labelled by holds its text.
@@ -1789,6 +1848,41 @@ session() {
   echo "redone: same $(same "$marked" "$(band)")"
   quit
 
+  echo "== 36 redact"
+  cp /tmp/s.png /tmp/secret.png
+  title() { python3 /tmp/a11y.py text | grep -E "^(• )?(secret\.png|pixelated\.png|blacked\.png)$" | head -1; }
+  sel() { s=$(python3 /tmp/a11y.py text | grep -E "^Selection: " | head -1); echo "${s:-no selection}"; }
+  etch /tmp/secret.png >>/tmp/redact.log 2>&1 & sleep 3
+  keys -M ctrl 0 -m ctrl
+  read cx cy cw ch <<<"$(px canvas)"
+  l=$((cx + (cw - 400) / 2)); t=$((cy + (ch - 300) / 2))
+  text() { px count /tmp/shot.png $((l + 30)) $((t + 100)) $((l + 290)) $((t + 170)) 000000; }
+  keys t; python3 /scripts/dnd_helpers.py click $((l + 40)) $((t + 115)); sleep 0.5
+  keys "SECRET 4417"; keys -k Return; sleep 0.5
+  keys -M ctrl s -m ctrl; sleep 2; shot redact-text; typed=$(text)
+  echo "typed: $(title) black $typed"
+  keys -M alt i -m alt; keys d; keys p; sleep 0.5; keys -k Escape -k Escape -k Escape; sleep 0.5
+  shot redact-none; echo "no selection: $(title) $(sel) same $(same "$typed" "$(text)")"
+  keys s; python3 /scripts/dnd_helpers.py drag $((l + 30)) $((t + 100)) $((l + 290)) $((t + 170)); sleep 0.5
+  echo "selected: $(sel)"
+  keys -M alt i -m alt; keys d; keys p; sleep 1; shot redact-pixelated
+  echo "pixelated: $(title) black $(text)"
+  keys -M ctrl -M shift s -m shift -m ctrl; sleep 1.5
+  keys -M ctrl a -m ctrl; keys /tmp/pixelated.png; keys -k Return; sleep 3
+  pixelated_title=$(title)
+  keys -M ctrl z -m ctrl; sleep 0.5; shot redact-undone
+  echo "undone: $(title) same $(same "$typed" "$(text)")"
+  keys -M alt i -m alt; keys d; keys b; sleep 1; shot redact-blacked
+  keys -M ctrl -M shift s -m shift -m ctrl; sleep 1.5
+  keys -M ctrl a -m ctrl; keys /tmp/blacked.png; keys -k Return; sleep 3
+  # Where the selection is on the image: the box Black changed (its corners were white).
+  read rx ry rw rh <<<"$(px changed /tmp/secret.png /tmp/blacked.png)"
+  echo "redacted box: ${rw}x${rh}"
+  echo "pixelated file: $pixelated_title $(px redaction /tmp/secret.png /tmp/pixelated.png $rx $ry $rw $rh 8 pixelate)"
+  echo "blacked file: $(title) $(px redaction /tmp/secret.png /tmp/blacked.png $rx $ry $rw $rh 8 black)"
+  quit
+  grep -E "panicked|CRITICAL" /tmp/redact.log | sed "s/^/log: /"
+
   echo "== 31 seams"
   # Each way a new etch, its renderer logged: the default one, then cairo (the software
   # renderer of GTK); at output scale 1, then 2, then 1.5.
@@ -2292,6 +2386,16 @@ check "35: a drag across the text marks the white around it yellow" "35 highligh
 check "35: ... and the letters stay black, every pixel" "35 highlighter" "^letters kept: yes$"
 check "35: one Ctrl+Z takes the whole stroke back" "35 highlighter" "^undone: same yes$"
 check "35: ... and Ctrl+Y gives it back" "35 highlighter" "^redone: same yes$"
+# ETCH-31: Redact Selection.
+check "36: the text typed and saved is black on white" "36 redact" "^typed: secret\.png black [1-9][0-9]*/[0-9]+$"
+check "36: with nothing selected, Redact Selection does nothing" "36 redact" "^no selection: secret\.png no selection same yes$"
+check "36: the drag selects the text, 260×70" "36 redact" "^selected: Selection: 260×70$"
+check "36: Pixelate marks the title and leaves no black text" "36 redact" "^pixelated: • secret\.png black 0/[0-9]+$"
+check "36: Black changed a 260x70 box: the selection" "36 redact" "^redacted box: 260x70$"
+check "36: saved, only the selection changed, each block exactly its average" "36 redact" "^pixelated file: pixelated\.png outside changed 0 blocks 297 wrong 0$"
+check "36: one Ctrl+Z gives the text back" "36 redact" "^undone: • pixelated\.png same yes$"
+check "36: Black, saved, is opaque black inside and unchanged outside" "36 redact" "^blacked file: blacked\.png outside changed 0 blocks 297 wrong 0$"
+absent "36: no panics" "36 redact" "^log: "
 absent "the app logs no errors or panics" "app log" "^etch:|panicked|CRITICAL"
 bench=$(section "8 bench" | sed -n "s/^bench: //p")
 if [ -z "$bench" ]; then echo "FAIL 8: --bench-stroke printed nothing"; fail=1; else

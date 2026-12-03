@@ -3,7 +3,8 @@
 use crate::brush::Coverage;
 use crate::geom::{join, pixel};
 use crate::{
-    Blend, Brush, Color, Fill, Floating, Highlighter, Image, Pencil, Rect, Shape, Transform, TILE,
+    Blend, Brush, Color, Fill, Floating, Highlighter, Image, Pencil, Rect, Redact, Redaction,
+    Shape, Transform, TILE,
 };
 use std::collections::BTreeMap;
 
@@ -122,6 +123,8 @@ pub enum Operation {
     Land(Floating),
     /// A rectangle (inside the image) cleared to transparency ([`Document::clear`]).
     Clear(Rect),
+    /// A rectangle (inside the image) redacted ([`Document::redact`]).
+    Redact(Redact),
     /// A transform of the whole image ([`Document::transform`]); its step keeps a whole
     /// image rather than tiles.
     Transform(Transform),
@@ -145,6 +148,7 @@ impl Operation {
                 image.fill_rect(*r, Color::TRANSPARENT);
                 Some(*r)
             }
+            Operation::Redact(r) => r.apply(image),
             Operation::Transform(t) => {
                 *image = t.apply(image).expect("a recorded transform has pixels");
                 Some(image.bounds())
@@ -443,6 +447,26 @@ impl Document {
         let mut before = Saved::default();
         before.cover(&self.image, r);
         let op = Operation::Clear(r);
+        let changed = op.apply(&mut self.image);
+        self.record(op, before);
+        changed
+    }
+
+    /// Redacts the pixels of `rect` (clipped to the image) `how` ([`Redaction`]): pixelated
+    /// in blocks sized for this image ([`crate::redact::block_size`]) or blacked out; one
+    /// undo step keeping the tiles it covers. Nothing off the image. Ends any stroke under
+    /// way.
+    pub fn redact(&mut self, rect: Rect, how: Redaction) -> Option<Rect> {
+        self.end_stroke();
+        let r = rect.intersect(self.image.bounds())?;
+        let block = crate::redact::block_size(self.image.width(), self.image.height());
+        let mut before = Saved::default();
+        before.cover(&self.image, r);
+        let op = Operation::Redact(Redact {
+            rect: r,
+            how,
+            block,
+        });
         let changed = op.apply(&mut self.image);
         self.record(op, before);
         changed
