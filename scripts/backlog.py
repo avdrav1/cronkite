@@ -22,7 +22,7 @@ CHAINS = {
     "brick": ["S0", "M0", "M1", "M2", "M3", "M4", "M5"],
     "slate": ["SL0", "SL1", "SL3", "SL2", "SL4"],
     "frame": ["FR0", "FR1"],
-    "etch": ["ET0", "ET1", "ET2", "ET3"],
+    "etch": ["ET0", "ET1", "ET2", "ET3", "ET4"],
     "suite": ["XP0", "XP1", "XP2", "UP0"],
 }
 MILESTONES = [ms for chain in CHAINS.values() for ms in chain]

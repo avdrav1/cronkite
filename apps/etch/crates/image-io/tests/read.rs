@@ -8,7 +8,7 @@
 //! levels a channel (2 unsubsampled, 5 with 2×2 chroma, measured) and on average within
 //! half a level; a wrong decode (another upsampling, a colour shift) is tens off.
 
-use image_io::{decode, read, Format, OpenError};
+use image_io::{decode, read, read_from, Format, OpenError};
 use image_model::{Image, MAX_SIDE};
 use std::path::{Path, PathBuf};
 
@@ -220,4 +220,48 @@ fn crc32(bytes: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+// ETCH-27: `etch -` reads standard input through `read_from`.
+#[test]
+fn a_stream_reads_as_its_file_does() {
+    for name in ["alpha.png", "photo.jpg", "rgb24.bmp"] {
+        let bytes = std::fs::read(data(name)).unwrap();
+        let (streamed, format) = read_from(bytes.as_slice()).unwrap();
+        let (file, file_format) = read(&data(name)).unwrap();
+        assert_eq!(format, file_format, "{name}");
+        assert_eq!(streamed, file, "{name}: the same pixels, alpha and all");
+    }
+}
+
+#[test]
+fn an_empty_or_damaged_stream_says_why() {
+    assert!(matches!(read_from(&[][..]), Err(OpenError::Empty)));
+    let png = std::fs::read(data("alpha.png")).unwrap();
+    let cut = read_from(&png[..png.len() / 2]).unwrap_err();
+    assert!(
+        matches!(
+            cut,
+            OpenError::Damaged {
+                format: Format::Png,
+                ..
+            }
+        ),
+        "{cut:?}"
+    );
+    let text = read_from(&b"shopping: eggs, milk\n"[..]).unwrap_err();
+    assert!(matches!(text, OpenError::Unsupported(None)), "{text:?}");
+}
+
+#[test]
+fn a_stream_that_fails_to_read_says_why() {
+    struct Broken;
+    impl std::io::Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("pipe broke"))
+        }
+    }
+    let e = read_from(Broken).unwrap_err();
+    assert!(matches!(e, OpenError::Read(_)), "{e:?}");
+    assert_eq!(e.to_string(), "It can't be read: pipe broke.");
 }

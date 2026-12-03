@@ -269,6 +269,49 @@
 #      edges: only its light and grey, over the image's whole rectangle (400x300 device
 #      pixels at scale 1, 800x600 at 2, 600x450 at 1.5), the line around the image right
 #      outside it.
+# ETCH-27 acceptance: an image from standard input.
+#  32. `cat t.png | etch -` shows section 11's image in a window titled "• Untitled" (no
+#      file holds it: unsaved from the start), 400×300, its red, checkerboard, and blended
+#      quarters on screen; the read is logged ("opened standard input: 400×300 in N ms",
+#      off the UI thread). Ctrl+W asks to save “Untitled”, and Cancel keeps it. Ctrl+S asks
+#      where (Save As, Untitled.png); /tmp/piped.png has t.png's pixels exactly, alpha too,
+#      and the window becomes piped.png. `grim - | tee grab.png | etch -` shows the screen
+#      grab (1280×720), saved with grab.png's pixels exactly. `etch - </dev/null` alerts
+#      "Cannot open standard input" ("Nothing came in on it."), and closing the alert ends
+#      etch; t.png cut short alerts that it's a damaged PNG. `cat t.png | etch - c.jpg`
+#      opens both: "• Untitled" and c.jpg.
+# ETCH-28 acceptance: File → New from Clipboard.
+#  33. In `etch`, with text on the clipboard (wl-copy), Ctrl+Shift+V opens nothing: the
+#      item is disabled. With t.png on it (`wl-copy -t image/png`), Ctrl+Shift+V opens a
+#      new window, "• Untitled 2" (no file holds it: unsaved), 400×300, beside Untitled;
+#      with Untitled closed, its red, checkerboard, and blended quarters show on screen,
+#      the conversion logged; Ctrl+W asks to save it, Cancel keeps it; saved
+#      (/tmp/clipped.png) it has t.png's pixels exactly, alpha too.
+# ETCH-29 acceptance: the arrow.
+#  34. On a blank image at 100%, A picks the arrow (the tool column shows it on), which has
+#      no style, at size 3. A rightward drag held still before its release previews it
+#      while the title stays "Untitled": the shaft along the pointer's path, a filled head
+#      at the release point (dark pixels just behind the tip, above and below the shaft),
+#      nothing past the tip; Escape drops it and the release then draws nothing. Dragged
+#      again it lands as previewed (as much ink around it), marking the title (screenshot);
+#      one Ctrl+Z removes it entirely, and Ctrl+Y gives it back.
+# ETCH-30 acceptance: the highlighter.
+#  35. On a blank image at 100%, "Highlight me" typed with the text tool (24 px, black) and
+#      put on the image; Yellow the foreground, H picks the highlighter (the tool column
+#      shows it on, the brush off), size 16 at first, 30 set; a drag across the text marks
+#      it: the white around the letters becomes Yellow exactly (#FFF200) and the letters'
+#      black pixels stay black, as many as before (screenshot); one Ctrl+Z takes the whole
+#      stroke back (no yellow, the text as it was), Ctrl+Y gives it back.
+# ETCH-31 acceptance: Redact Selection.
+#  36. `etch secret.png` (400x300, white): "SECRET 4417" typed with the text tool and saved
+#      (the file before). With nothing selected Image → Redact Selection → Pixelate
+#      (Alt+I, D, P) does nothing: the title stays unmarked and the ink the same. The
+#      text selected (S, a drag around it), Pixelate marks the title and on screen leaves
+#      no black text; saved as pixelated.png, the file differs from before only inside
+#      the selection, where each 8-px block is exactly its average from before (the image
+#      is 400 px wide: 8-px blocks). One Ctrl+Z gives the text back (as much black as
+#      before); Black (Alt+I, D, B) saved as blacked.png is opaque black inside the
+#      selection and the same as before outside it.
 # Needs docker. VERBOSE=1 prints the transcript; SHOTS=DIR saves screenshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -599,12 +642,64 @@ elif cmd == "rgba":
         out.append(bytes(data[y * rs + x * nc:y * rs + x * nc + nc]).hex())
     print(*out)
 elif cmd == "same":
-    # Whether two image files have the same size and every pixel the same, alpha too.
+    # Whether two image files have the same size and every pixel the same, alpha too (an
+    # image without alpha, a screen grab, as opaque RGBA).
     def rows(path):
         p = GdkPixbuf.Pixbuf.new_from_file(path)
+        if not p.get_has_alpha():
+            p = p.add_alpha(False, 0, 0, 0)
         rs, n, data = p.get_rowstride(), p.get_width() * p.get_n_channels(), p.get_pixels()
         return p.get_width(), p.get_height(), [bytes(data[y * rs:y * rs + n]) for y in range(p.get_height())]
     print("same" if rows(sys.argv[2]) == rows(sys.argv[3]) else "different")
+elif cmd == "changed":
+    # The box of the pixels that differ between BEFORE and AFTER: X Y W H.
+    a, b = GdkPixbuf.Pixbuf.new_from_file(sys.argv[2]), GdkPixbuf.Pixbuf.new_from_file(sys.argv[3])
+    if not a.get_has_alpha():
+        a = a.add_alpha(False, 0, 0, 0)
+    if not b.get_has_alpha():
+        b = b.add_alpha(False, 0, 0, 0)
+    ra, rb, da, db = a.get_rowstride(), b.get_rowstride(), a.get_pixels(), b.get_pixels()
+    xs, ys = [], []
+    for y in range(a.get_height()):
+        for x in range(a.get_width()):
+            if da[y * ra + x * 4:y * ra + x * 4 + 4] != db[y * rb + x * 4:y * rb + x * 4 + 4]:
+                xs.append(x); ys.append(y)
+    print(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+elif cmd == "redaction":
+    # BEFORE and AFTER image files: pixels outside the rectangle X Y W H that changed, and
+    # inside it the BLOCK-px blocks (from its top-left) not exactly what MODE makes:
+    # pixelate, each pixel the block average of BEFORE (colour weighted by alpha, alpha
+    # the mean, rounded); black, opaque black.
+    def rgba(path):
+        p = GdkPixbuf.Pixbuf.new_from_file(path)
+        if not p.get_has_alpha():
+            p = p.add_alpha(False, 0, 0, 0)
+        rs, data = p.get_rowstride(), p.get_pixels()
+        return lambda x, y: tuple(data[y * rs + x * 4:y * rs + x * 4 + 4])
+    before, after = rgba(sys.argv[2]), rgba(sys.argv[3])
+    X, Y, W, H, B = map(int, sys.argv[4:9])
+    mode = sys.argv[9]
+    p = GdkPixbuf.Pixbuf.new_from_file(sys.argv[2])
+    inside = lambda x, y: X <= x < X + W and Y <= y < Y + H
+    outside = sum(1 for y in range(p.get_height()) for x in range(p.get_width())
+                  if not inside(x, y) and before(x, y) != after(x, y))
+    blocks = bad = 0
+    for by in range(Y, Y + H, B):
+        for bx in range(X, X + W, B):
+            cells = [(x, y) for y in range(by, min(by + B, Y + H)) for x in range(bx, min(bx + B, X + W))]
+            if mode == "black":
+                want = (0, 0, 0, 255)
+            else:
+                ps = [before(x, y) for x, y in cells]
+                a = sum(q[3] for q in ps)
+                if a == 0:
+                    want = (0, 0, 0, 0)
+                else:
+                    ch = lambda k: (sum(q[k] * q[3] for q in ps) + a // 2) // a
+                    want = (ch(0), ch(1), ch(2), (a + len(ps) // 2) // len(ps))
+            blocks += 1
+            bad += any(after(x, y) != want for x, y in cells)
+    print(f"outside changed {outside} blocks {blocks} wrong {bad}")
 elif cmd == "menu":
     # The items of the menus open, in order: a popover menu item has no name of its own,
     # but the label it is labelled by holds its text.
@@ -1649,6 +1744,145 @@ session() {
   quit
   grep -E "journaled|restored| (WARN|ERROR) |panicked|CRITICAL" /tmp/recovery.log | sed -E "s/^.* INFO etch::[a-z_]+: //; s/^/log: /"
 
+  echo "== 32 stdin"
+  title() { python3 /tmp/a11y.py text | grep -E "^(• )?(Untitled|piped\.png|grabbed\.png|c\.jpg)$" | sort | paste -sd,; }
+  piped() { etch - "$@" >>/tmp/stdin.log 2>&1 & sleep 3; }
+  saveas() { keys -M ctrl s -m ctrl; sleep 1.5; shown "$2" | grep -E "^$2: (Save As|Untitled\.png)$"
+    keys -M ctrl a -m ctrl; keys "$1"; keys -k Return; sleep 3; }
+  cat /tmp/t.png | piped
+  echo "piped: $(title)"; shown piped | grep -E "^piped: [0-9]+×[0-9]+$"
+  shot piped; px opened /tmp/shot.png 400 300 | sed "s/^/piped: /"
+  keys -M ctrl w -m ctrl; sleep 1; shown close | grep -E "^close: Save changes to"
+  python3 /tmp/a11y.py press Cancel; sleep 1
+  echo "cancelled: $(pgrep -x etch >/dev/null && echo running) $(title)"
+  saveas /tmp/piped.png piped-saveas
+  echo "saved: $(title) $(px same /tmp/piped.png /tmp/t.png)"
+  quit
+  grim - | tee /tmp/grab.png | piped
+  echo "grabbed: $(title)"; shown grabbed | grep -E "^grabbed: [0-9]+×[0-9]+$"
+  saveas /tmp/grabbed.png grab-saveas
+  echo "grab saved: $(title) $(px same /tmp/grabbed.png /tmp/grab.png)"
+  quit
+  piped </dev/null
+  shot stdin-empty; shown empty | grep -E "Cannot open standard input|Nothing came in"
+  keys -k Return; sleep 1.5
+  pgrep -x etch >/dev/null && echo "empty closed: running" || echo "empty closed: exited"
+  head -c 200 /tmp/t.png | piped
+  shown cut | grep -E "Cannot open standard input|damaged"
+  quit
+  cat /tmp/t.png | piped /tmp/c.jpg
+  echo "both: $(title)"
+  quit
+  grep -E "standard input|panicked|CRITICAL" /tmp/stdin.log | sed -E "s/^.* INFO etch::[a-z_]+: //; s/^/log: /"
+
+  echo "== 33 new from clipboard"
+  title() { python3 /tmp/a11y.py text | grep -E "^(• )?(Untitled|Untitled 2|clipped\.png)$" | sort | paste -sd,; }
+  etch >>/tmp/clipnew.log 2>&1 & sleep 3
+  wl-copy "shopping: eggs, milk"; sleep 1
+  keys -M ctrl -M shift v -m shift -m ctrl; sleep 2
+  echo "text: $(title)"
+  wl-copy -t image/png </tmp/t.png; sleep 1
+  keys -M ctrl -M shift v -m shift -m ctrl; sleep 3
+  echo "image: $(title)"; shown image | grep -E "^image: 400×300$"
+  swaymsg "[title=\"^Untitled$\"] focus" >/dev/null; sleep 0.5
+  keys -M ctrl w -m ctrl; sleep 1
+  echo "alone: $(title)"
+  shot clipboard-new; px opened /tmp/shot.png 400 300 | sed "s/^/clip: /"
+  keys -M ctrl w -m ctrl; sleep 1; shown close | grep -E "^close: Save changes to"
+  python3 /tmp/a11y.py press Cancel; sleep 1
+  echo "cancelled: $(pgrep -x etch >/dev/null && echo running) $(title)"
+  keys -M ctrl s -m ctrl; sleep 1.5
+  keys -M ctrl a -m ctrl; keys /tmp/clipped.png; keys -k Return; sleep 3
+  echo "saved: $(title) $(px same /tmp/clipped.png /tmp/t.png)"
+  quit
+  grep -E "clipboard|panicked|CRITICAL" /tmp/clipnew.log | sed -E "s/^.* INFO etch::[a-z_]+: //; s/^/log: /"
+
+  echo "== 34 arrow"
+  etch >>/tmp/app.log 2>&1 & sleep 3
+  keys -M ctrl 0 -m ctrl
+  title() { python3 /tmp/a11y.py text | grep -E "^(• )?Untitled$" | head -1; }
+  tool() { python3 /tmp/a11y.py state $1 2>&1 | sed "s/^no toggle button.*/hidden/"; }
+  size() { python3 /tmp/a11y.py text | grep -A1 "^Size$" | tail -1; }
+  held() { python3 /scripts/dnd_helpers.py drag $1 $2 $3 $4 6 & d=$!; sleep 3.5; }
+  dark() { px count /tmp/shot.png $1 $2 $3 $4 000000; }
+  read mx my <<<"$(px centre)"
+  l=$((mx - 150)); r=$((mx + 150))
+  # The head (18 px long and wide at size 3) behind the tip, off the shaft; past the tip.
+  wings() { echo "above $(dark $((r - 14)) $((my - 7)) $((r - 6)) $((my - 3))) below $(dark $((r - 14)) $((my + 4)) $((r - 6)) $((my + 8))) past $(dark $((r + 3)) $((my - 10)) $((r + 20)) $((my + 10)))"; }
+  around() { dark $((l - 10)) $((my - 20)) $((r + 10)) $((my + 20)); }
+  keys a; echo "key a: arrow $(tool Arrow) line $(tool Line) style $(tool Outline) size $(size)"
+  held $l $my $r $my; shot arrow-held
+  echo "arrow held: $(title) shaft $(px line /tmp/shot.png $l $my $((r - 20)) $my) $(wings)"
+  keys -k Escape; shot arrow-escaped; echo "arrow escaped: ink $(px ink /tmp/shot.png)"
+  wait $d; sleep 0.5; shot arrow-released
+  echo "arrow released: $(title) ink $(px ink /tmp/shot.png)"
+  held $l $my $r $my; shot arrow-held2; before=$(around)
+  wait $d; sleep 0.5; shot arrow-drawn
+  echo "arrow drawn: $(title) same $(same "$before" "$(around)") $(wings)"
+  keys -M ctrl z -m ctrl; shot arrow-undone; echo "arrow undone: $(title) ink $(px ink /tmp/shot.png)"
+  keys -M ctrl y -m ctrl; shot arrow-redone; echo "arrow redone: $(title) same $(same "$before" "$(around)")"
+  quit
+
+  echo "== 35 highlighter"
+  etch >>/tmp/app.log 2>&1 & sleep 3
+  keys -M ctrl 0 -m ctrl
+  tool() { python3 /tmp/a11y.py state $1 2>&1 | sed "s/^no toggle button.*/hidden/"; }
+  size() { python3 /tmp/a11y.py text | grep -A1 "^Size$" | tail -1; }
+  read mx my <<<"$(px centre)"
+  l=$((mx - 150)); t=$((my - 20))
+  # The band of the text: black of the letters, yellow of the highlight.
+  band() { echo "black $(px count /tmp/shot.png $((l - 4)) $((t - 2)) $((l + 200)) $((t + 30)) 000000) yellow $(px count /tmp/shot.png $((l - 4)) $((t - 2)) $((l + 200)) $((t + 30)) FFF200)"; }
+  keys t; python3 /scripts/dnd_helpers.py click $l $t; sleep 0.5
+  keys "Highlight me"; keys -k Return; sleep 0.5; shot highlight-text
+  text=$(band); echo "text: $text"
+  python3 /tmp/a11y.py press Yellow; sleep 0.5
+  keys h; echo "key h: highlighter $(tool Highlighter) brush $(tool Brush) size $(size)"
+  keys -M alt s -m alt; keys -M ctrl a -m ctrl; keys 30; keys -k Return
+  python3 /scripts/dnd_helpers.py drag $((l - 30)) $((t + 14)) $((l + 230)) $((t + 14)); sleep 0.5
+  shot highlight-drawn; marked=$(band); echo "marked: $marked"
+  black() { cut -d" " -f2 <<<"$1"; }
+  echo "letters kept: $(same "$(black "$text")" "$(black "$marked")")"
+  keys -M ctrl z -m ctrl; sleep 0.5; shot highlight-undone
+  echo "undone: same $(same "$text" "$(band)")"
+  keys -M ctrl y -m ctrl; sleep 0.5; shot highlight-redone
+  echo "redone: same $(same "$marked" "$(band)")"
+  quit
+
+  echo "== 36 redact"
+  cp /tmp/s.png /tmp/secret.png
+  title() { python3 /tmp/a11y.py text | grep -E "^(• )?(secret\.png|pixelated\.png|blacked\.png)$" | head -1; }
+  sel() { s=$(python3 /tmp/a11y.py text | grep -E "^Selection: " | head -1); echo "${s:-no selection}"; }
+  etch /tmp/secret.png >>/tmp/redact.log 2>&1 & sleep 3
+  keys -M ctrl 0 -m ctrl
+  read cx cy cw ch <<<"$(px canvas)"
+  l=$((cx + (cw - 400) / 2)); t=$((cy + (ch - 300) / 2))
+  text() { px count /tmp/shot.png $((l + 30)) $((t + 100)) $((l + 290)) $((t + 170)) 000000; }
+  keys t; python3 /scripts/dnd_helpers.py click $((l + 40)) $((t + 115)); sleep 0.5
+  keys "SECRET 4417"; keys -k Return; sleep 0.5
+  keys -M ctrl s -m ctrl; sleep 2; shot redact-text; typed=$(text)
+  echo "typed: $(title) black $typed"
+  keys -M alt i -m alt; keys d; keys p; sleep 0.5; keys -k Escape -k Escape -k Escape; sleep 0.5
+  shot redact-none; echo "no selection: $(title) $(sel) same $(same "$typed" "$(text)")"
+  keys s; python3 /scripts/dnd_helpers.py drag $((l + 30)) $((t + 100)) $((l + 290)) $((t + 170)); sleep 0.5
+  echo "selected: $(sel)"
+  keys -M alt i -m alt; keys d; keys p; sleep 1; shot redact-pixelated
+  echo "pixelated: $(title) black $(text)"
+  keys -M ctrl -M shift s -m shift -m ctrl; sleep 1.5
+  keys -M ctrl a -m ctrl; keys /tmp/pixelated.png; keys -k Return; sleep 3
+  pixelated_title=$(title)
+  keys -M ctrl z -m ctrl; sleep 0.5; shot redact-undone
+  echo "undone: $(title) same $(same "$typed" "$(text)")"
+  keys -M alt i -m alt; keys d; keys b; sleep 1; shot redact-blacked
+  keys -M ctrl -M shift s -m shift -m ctrl; sleep 1.5
+  keys -M ctrl a -m ctrl; keys /tmp/blacked.png; keys -k Return; sleep 3
+  # Where the selection is on the image: the box Black changed (its corners were white).
+  read rx ry rw rh <<<"$(px changed /tmp/secret.png /tmp/blacked.png)"
+  echo "redacted box: ${rw}x${rh}"
+  echo "pixelated file: $pixelated_title $(px redaction /tmp/secret.png /tmp/pixelated.png $rx $ry $rw $rh 8 pixelate)"
+  echo "blacked file: $(title) $(px redaction /tmp/secret.png /tmp/blacked.png $rx $ry $rw $rh 8 black)"
+  quit
+  grep -E "panicked|CRITICAL" /tmp/redact.log | sed "s/^/log: /"
+
   echo "== 31 seams"
   # Each way a new etch, its renderer logged: the default one, then cairo (the software
   # renderer of GTK); at output scale 1, then 2, then 1.5.
@@ -2101,6 +2335,67 @@ for s in 1 2 1.5; do
     check "$w ... and of 1501x1001 fitted" "31 seams" "^s$s $r 1501x1001 [0-9.]+%: [0-9]+x[0-9]+ off 0 framed$"
   done
 done
+# ETCH-27: an image from standard input.
+check "32: cat t.png | etch - opens it unsaved, untitled" "32 stdin" "^piped: • Untitled$"
+check "32: ... 400×300" "32 stdin" "^piped: 400×300$"
+check "32: ... its opaque half red on screen" "32 stdin" "^piped: red all$"
+check "32: ... its transparent quarter the checkerboard" "32 stdin" "^piped: checker all light 1 grey 1 green 0$"
+check "32: ... its half-transparent quarter blended" "32 stdin" "^piped: blended all$"
+check "32: ... read off the UI thread, logged" "32 stdin" "^log: opened standard input: 400×300 in [0-9]+ ms$"
+check "32: closing asks to save it first" "32 stdin" "^close: Save changes to “Untitled” before closing\?$"
+check "32: ... and Cancel keeps it" "32 stdin" "^cancelled: running • Untitled$"
+check "32: Ctrl+S asks where" "32 stdin" "^piped-saveas: Save As$"
+check "32: ... offering Untitled.png" "32 stdin" "^piped-saveas: Untitled\.png$"
+check "32: saved, the window is piped.png and the file has t.png's pixels exactly" "32 stdin" "^saved: piped\.png same$"
+check "32: grim - | etch - shows the screen grab" "32 stdin" "^grabbed: • Untitled$"
+check "32: ... 1280×720" "32 stdin" "^grabbed: 1280×720$"
+check "32: ... saved with the grab's pixels exactly" "32 stdin" "^grab saved: grabbed\.png same$"
+check "32: nothing on standard input alerts naming it" "32 stdin" "^empty: Cannot open standard input$"
+check "32: ... saying nothing came in" "32 stdin" "^empty: Nothing came in on it\.$"
+check "32: ... and closing the alert ends etch" "32 stdin" "^empty closed: exited$"
+check "32: a cut-short PNG alerts naming standard input" "32 stdin" "^cut: Cannot open standard input$"
+check "32: ... and that it's damaged" "32 stdin" "^cut: It's a damaged or incomplete PNG image"
+check "32: etch - c.jpg opens both" "32 stdin" "^both: (• Untitled,c\.jpg|c\.jpg,• Untitled)$"
+absent "32: no panics" "32 stdin" "^log: .*(panicked|CRITICAL)"
+# ETCH-28: File → New from Clipboard.
+check "33: with text on the clipboard, Ctrl+Shift+V opens nothing" "33 new from clipboard" "^text: Untitled$"
+check "33: with an image on it, Ctrl+Shift+V opens it unsaved beside Untitled" "33 new from clipboard" "^image: Untitled,• Untitled 2$"
+check "33: ... at its own size, 400×300" "33 new from clipboard" "^image: 400×300$"
+check "33: Untitled closed, it stays" "33 new from clipboard" "^alone: • Untitled 2$"
+check "33: ... its opaque half red on screen" "33 new from clipboard" "^clip: red all$"
+check "33: ... its transparent quarter the checkerboard" "33 new from clipboard" "^clip: checker all light 1 grey 1 green 0$"
+check "33: ... its half-transparent quarter blended" "33 new from clipboard" "^clip: blended all$"
+check "33: ... converted off the UI thread, logged" "33 new from clipboard" "^log: opened the clipboard's image: 400×300 in [0-9]+ ms$"
+check "33: closing asks to save it first" "33 new from clipboard" "^close: Save changes to “Untitled 2” before closing\?$"
+check "33: ... and Cancel keeps it" "33 new from clipboard" "^cancelled: running • Untitled 2$"
+check "33: saved, it has t.png's pixels exactly, alpha too" "33 new from clipboard" "^saved: clipped\.png same$"
+absent "33: no panics" "33 new from clipboard" "^log: .*(panicked|CRITICAL)"
+# ETCH-29: the arrow.
+check "34: A picks the arrow, with no style, at size 3" "34 arrow" "^key a: arrow on line off style hidden size 3$"
+check "34: a held drag previews the shaft along the pointer's path, the image untouched" "34 arrow" "^arrow held: Untitled shaft 41/41 "
+check "34: ... and a filled head at the release point, nothing past the tip" "34 arrow" "^arrow held: .* above (all|[1-9][0-9]*/[0-9]+) below (all|[1-9][0-9]*/[0-9]+) past 0/[0-9]+$"
+check "34: Escape drops it" "34 arrow" "^arrow escaped: ink 0$"
+check "34: ... and the release then draws nothing" "34 arrow" "^arrow released: Untitled ink 0$"
+check "34: the release lands it as previewed, marking the title" "34 arrow" "^arrow drawn: • Untitled same yes above (all|[1-9][0-9]*/[0-9]+) below (all|[1-9][0-9]*/[0-9]+) past 0/[0-9]+$"
+check "34: one Ctrl+Z removes it entirely" "34 arrow" "^arrow undone: Untitled ink 0$"
+check "34: ... and Ctrl+Y gives it back" "34 arrow" "^arrow redone: • Untitled same yes$"
+# ETCH-30: the highlighter.
+check "35: the text typed is black on white" "35 highlighter" "^text: black [1-9][0-9]*/[0-9]+ yellow 0/[0-9]+$"
+check "35: H picks the highlighter, size 16" "35 highlighter" "^key h: highlighter on brush off size 16$"
+check "35: a drag across the text marks the white around it yellow" "35 highlighter" "^marked: black [1-9][0-9]*/[0-9]+ yellow [1-9][0-9]*/[0-9]+$"
+check "35: ... and the letters stay black, every pixel" "35 highlighter" "^letters kept: yes$"
+check "35: one Ctrl+Z takes the whole stroke back" "35 highlighter" "^undone: same yes$"
+check "35: ... and Ctrl+Y gives it back" "35 highlighter" "^redone: same yes$"
+# ETCH-31: Redact Selection.
+check "36: the text typed and saved is black on white" "36 redact" "^typed: secret\.png black [1-9][0-9]*/[0-9]+$"
+check "36: with nothing selected, Redact Selection does nothing" "36 redact" "^no selection: secret\.png no selection same yes$"
+check "36: the drag selects the text, 260×70" "36 redact" "^selected: Selection: 260×70$"
+check "36: Pixelate marks the title and leaves no black text" "36 redact" "^pixelated: • secret\.png black 0/[0-9]+$"
+check "36: Black changed a 260x70 box: the selection" "36 redact" "^redacted box: 260x70$"
+check "36: saved, only the selection changed, each block exactly its average" "36 redact" "^pixelated file: pixelated\.png outside changed 0 blocks 297 wrong 0$"
+check "36: one Ctrl+Z gives the text back" "36 redact" "^undone: • pixelated\.png same yes$"
+check "36: Black, saved, is opaque black inside and unchanged outside" "36 redact" "^blacked file: blacked\.png outside changed 0 blocks 297 wrong 0$"
+absent "36: no panics" "36 redact" "^log: "
 absent "the app logs no errors or panics" "app log" "^etch:|panicked|CRITICAL"
 bench=$(section "8 bench" | sed -n "s/^bench: //p")
 if [ -z "$bench" ]; then echo "FAIL 8: --bench-stroke printed nothing"; fail=1; else

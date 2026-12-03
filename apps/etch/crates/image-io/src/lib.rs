@@ -1,7 +1,7 @@
 //! Etch's image files: reading PNG, JPEG, and BMP into the image model's [`Image`] (RGBA8,
 //! straight alpha), and saving it as one. Decoding and encoding are the pure-Rust `image`
-//! crate's, with only these three codecs. Toolkit-free: the app calls [`read`] and
-//! [`save`] off its UI thread.
+//! crate's, with only these three codecs. Toolkit-free: the app calls [`read`] (or
+//! [`read_from`], for standard input) and [`save`] off its UI thread.
 //!
 //! A file's format is told by its content, never its name. PNG keeps its alpha; JPEG has
 //! none, and BMP opens opaque whatever its header says (Paint's reading: the fourth byte of
@@ -157,6 +157,15 @@ impl std::error::Error for OpenError {
 /// Reads and decodes the image file at `path`; the format it's in, by its content.
 pub fn read(path: &Path) -> Result<(Image, Format), OpenError> {
     let bytes = std::fs::read(path).map_err(OpenError::Read)?;
+    let format = format_of(&bytes)?;
+    Ok((decode(&bytes)?, format))
+}
+
+/// Reads and decodes an image from `input` to its end: standard input (`etch -`) or
+/// another stream with no file behind it. The format, by the content, as [`read`] tells it.
+pub fn read_from(mut input: impl io::Read) -> Result<(Image, Format), OpenError> {
+    let mut bytes = Vec::new();
+    input.read_to_end(&mut bytes).map_err(OpenError::Read)?;
     let format = format_of(&bytes)?;
     Ok((decode(&bytes)?, format))
 }

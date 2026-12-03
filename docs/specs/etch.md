@@ -69,7 +69,7 @@ Every change undoes and redoes: strokes, erasing, fills, shapes, text, crop, res
 
 | Keys | Command |
 | --- | --- |
-| Ctrl+N, Ctrl+O | New, Open |
+| Ctrl+N, Ctrl+O, Ctrl+Shift+V | New, Open, New from Clipboard |
 | Ctrl+S, Ctrl+Shift+S, Ctrl+Shift+E | Save, Save As, Export |
 | Ctrl+Z; Ctrl+Shift+Z or Ctrl+Y | Undo; Redo |
 | Ctrl+X, Ctrl+C, Ctrl+V | Cut, Copy, Paste |
@@ -81,7 +81,7 @@ Every change undoes and redoes: strokes, erasing, fills, shapes, text, crop, res
 | Ctrl+R | Resize Image |
 | Ctrl+Shift+R | Resize Canvas |
 | Ctrl+H, Ctrl+G, Ctrl+J | Rotate 90° Right, Rotate 90° Left, Rotate 180° |
-| P, B, E, F, I, T, R, L, S | Pencil, Brush, Eraser, Fill, Colour picker, Text, Rectangle, Line, Selection (Ellipse: O) |
+| P, B, H, E, F, I, T, R, L, A, S | Pencil, Brush, Highlighter, Eraser, Fill, Colour picker, Text, Rectangle, Line, Arrow, Selection (Ellipse: O) |
 | X | Swap the foreground and background colours |
 
 Tool keys and X work only while no text is being typed (the size field included). No key is bound twice.
@@ -104,6 +104,7 @@ The phases of the product plan, one milestone each (`BACKLOG.md`, chain `etch`):
 - **ET1, a Paint replacement:** opening and saving PNG, JPEG, and BMP, brush, fill, colour picker, line, rectangle, ellipse, text.
 - **ET2, image manipulation:** rectangular selection and moving it, cut, copy, and paste through the clipboard, crop, resize image, resize canvas, rotate, flip. ET2's gate is V0.1: a user can create or open an image, draw and erase, pick colours, draw shapes, add text, select and move regions, crop, resize, rotate or flip, copy and paste, undo, and save as a common format.
 - **ET3, desktop polish:** drag and drop, recent files, a better colour chooser, every tool key, crash recovery, clearer errors.
+- **ET4, screenshot markup:** an image from a pipe (`grim - | etch -`) or the clipboard, the arrow and highlighter, redacting a region so it can't be recovered.
 
 ## ET0: canvas prototype
 
@@ -174,6 +175,16 @@ Built so far (ETCH-21 to ETCH-25):
 - **Installing on Windows (WIN-5).** Etch installs for the user alone, without admin rights, from its Setup.exe or `irm https://etch.cronkite.cc/install.ps1 | iex`, into `%LOCALAPPDATA%\Programs\Etch` with GTK inside and a Start menu entry. PNG, JPEG, and BMP images (`.png .jpg .jpeg .bmp`) list it under Open with and in Settings → Default apps; Windows keeps the user's defaults. Settings → Apps uninstalls it; the settings, recent list, and recovery journals in `%APPDATA%\Cronkite\Etch` and `%LOCALAPPDATA%\Cronkite\Etch` stay (uninstalling by hand asks whether to remove them too).
 - **Download page on Windows (WIN-6).** etch.cronkite.cc offers a Windows visitor the Setup.exe on its button, the PowerShell command first under Install, and, for a Setup.exe downloaded in a browser, SmartScreen's way past "Windows protected your PC" (More info → Run anyway); Linux and Mac visitors keep theirs first, and every platform's download stays listed.
 - **Updates (UPD-3).** Etch updates itself (ADR 0012): an install from the installer checks its release folder once each start, off the UI thread, downloads a newer release in the background when its Ed25519 signature and sha256 verify, and runs it from the next start (UPD-2 to UPD-6). "Update Automatically" turns it off (UPD-3): a check item in the menu bar's Help (with About Etch) on Linux, after About Etch in the Etch menu on macOS, and in Help on Windows; on by default, kept in the settings folder's `update` file. `CRONKITE_NO_UPDATE=1` turns it off for one run; off, Etch makes no network request. The first start of a version an update applied says "Updated to Etch X.Y.Z" once, in a banner over the top of its first window that never takes the keys and goes when dismissed or after 20 seconds.
+
+## ET4: screenshot markup
+
+Built (ETCH-27 to ETCH-31):
+
+- **Standard input.** `etch -` reads an image (PNG, JPEG, or BMP, told by its content) from standard input to its end, off the UI thread while its window says "Opening…", so a screenshot tool pipes straight in: `grim - | etch -`, `grim -g "$(slurp)" - | etch -`. The image is in no file, so its window is Untitled and unsaved from the start ("• Untitled"): Save asks where, closing asks first, undo never clears the mark, and it's journaled for crash recovery like any unsaved image. Nothing piped (standard input left on the terminal), nothing read, or bytes that aren't an image Etch opens alert "Cannot open standard input" with the reason, and the window closes. `-` goes with files (`etch - photo.png` opens both); after `--` it's a file named `-`.
+- **New from Clipboard.** File → New from Clipboard (Ctrl+Shift+V) opens the clipboard's image, from Etch or another app, in a new Untitled window at its own size, alpha kept, converted off the UI thread while the window says "Opening…". Like a piped image it's in no file, so it starts unsaved. The item is enabled only while the clipboard offers an image (on Wayland Etch learns what the clipboard holds while one of its windows has the keys); an image over 16384 px a side alerts "Cannot open the clipboard's image" with the reason.
+- **Arrow.** The arrow (A, after the line in the tool column) is a shape like the line, hard-edged in the foreground, 3 px at first with its own size: a filled triangular head whose tip is where the drag ends, 6 + 4 × the size long and as wide (never longer than the arrow), and a shaft that is the line tool's pixels from the drag's start to the middle of the head's base, so a wide shaft's round end stays inside the head. It previews while dragged, Escape drops it, Shift keeps it to the eight directions 45° apart, the release lands it as one undo step, and a drag that ends where it began draws nothing.
+- **Highlighter.** The highlighter (H, after the brush in the tool column) is a hard round tip, 16 px at first with its own size, that multiplies the pixels under it by the foreground colour: over white it's the colour, over black it stays black, over another colour each channel is the product, so text under a highlight stays as dark as it was. Alpha stays as it was. Within a stroke each pixel is marked once, from its colour before the stroke, however often the stroke passes over it; a second stroke marks again, darker. A foreground that isn't opaque highlights partly. Each stroke is one undo step.
+- **Redact Selection.** Image → Redact Selection → Pixelate or Black, enabled only with a selection (text being typed and floating pixels land first), changes the selection's pixels themselves, with nothing laid over them, as one undo step; the selection stays. Pixelate splits it into square blocks from its top-left corner, a hundredth of the image's longer side and at least 8 px (8 up to 849 px, 13 on 1280×720), each block its average colour (weighted by alpha; alpha the mean): the detail is gone, but the averages can hint at large shapes. Black makes it opaque black and hides everything, so it's the one for secrets. A saved file holds only the redacted bytes; the originals stay in memory for undo until the window closes. An 8K selection redacts on the UI thread in 127 ms (Pixelate) and 26 ms (Black), measured on the development machine (release build); the test bounds it at 200 ms.
 
 ## Non-goals for V0.1
 

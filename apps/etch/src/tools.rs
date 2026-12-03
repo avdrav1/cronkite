@@ -6,7 +6,7 @@ use crate::text::{TextLook, DEFAULT_FAMILY};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, graphene, gsk};
-use image_model::{Brush, Color, Kind, Pencil, ShapeTool, Style, Tip};
+use image_model::{Brush, Color, Highlighter, Kind, Pencil, ShapeTool, Style, Tip};
 
 /// The widths a tool's size can take, in image pixels.
 pub const SIZES: std::ops::RangeInclusive<u32> = 1..=100;
@@ -19,11 +19,13 @@ pub enum Tool {
     #[default]
     Pencil,
     Brush,
+    Highlighter,
     Eraser,
     Fill,
     Picker,
     Text,
     Line,
+    Arrow,
     Rectangle,
     Ellipse,
     Selection,
@@ -56,14 +58,16 @@ pub enum Action {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Pencil,
         Tool::Brush,
+        Tool::Highlighter,
         Tool::Eraser,
         Tool::Fill,
         Tool::Picker,
         Tool::Text,
         Tool::Line,
+        Tool::Arrow,
         Tool::Rectangle,
         Tool::Ellipse,
         Tool::Selection,
@@ -74,11 +78,13 @@ impl Tool {
         match self {
             Tool::Pencil => "pencil",
             Tool::Brush => "brush",
+            Tool::Highlighter => "highlighter",
             Tool::Eraser => "eraser",
             Tool::Fill => "fill",
             Tool::Picker => "picker",
             Tool::Text => "text",
             Tool::Line => "line",
+            Tool::Arrow => "arrow",
             Tool::Rectangle => "rectangle",
             Tool::Ellipse => "ellipse",
             Tool::Selection => "selection",
@@ -93,11 +99,13 @@ impl Tool {
         match self {
             Tool::Pencil => "Pencil",
             Tool::Brush => "Brush",
+            Tool::Highlighter => "Highlighter",
             Tool::Eraser => "Eraser",
             Tool::Fill => "Fill",
             Tool::Picker => "Colour Picker",
             Tool::Text => "Text",
             Tool::Line => "Line",
+            Tool::Arrow => "Arrow",
             Tool::Rectangle => "Rectangle",
             Tool::Ellipse => "Ellipse",
             Tool::Selection => "Selection",
@@ -118,6 +126,10 @@ impl Tool {
             Tool::Brush => {
                 "M 14 2 L 9 7 M 7 6.5 L 9.5 9 M 8 8 C 5.5 7 3.5 9 3.5 11.5 C 3.5 12.8 3 13.5 2 14 C 5.5 14.5 9 12 8 8 Z"
             }
+            // A marker leaning right: its barrel, the chisel tip, and the stroke it leaves.
+            Tool::Highlighter => {
+                "M 13.5 2.5 L 7 9 L 9 11 L 15.5 4.5 Z M 7 9 L 5 11.5 L 6.5 13 L 9 11 M 1 14.5 L 7 14.5"
+            }
             // A tilted block, its band, and the line it rubs along.
             Tool::Eraser => {
                 "M 2 9.5 L 8 3.5 L 13 8.5 L 8 13.5 L 6 13.5 Z M 5 6.5 L 10 11.5 M 8 13.5 L 14.5 13.5"
@@ -134,6 +146,8 @@ impl Tool {
             Tool::Text => "M 3 5 L 3 2.5 L 13 2.5 L 13 5 M 8 2.5 L 8 13.5 M 5.5 13.5 L 10.5 13.5",
             // A line rising right.
             Tool::Line => "M 2.5 13.5 L 13.5 2.5",
+            // A line rising right, its head at the top right.
+            Tool::Arrow => "M 2.5 13.5 L 13.5 2.5 M 7.5 2.5 L 13.5 2.5 L 13.5 8.5",
             // A rectangle, wider than tall.
             Tool::Rectangle => "M 2 4 L 14 4 L 14 12 L 2 12 Z",
             // An ellipse, wider than tall.
@@ -172,9 +186,11 @@ pub struct Settings {
     before_picker: Tool,
     pencil_width: u32,
     brush_width: u32,
+    highlighter_width: u32,
     eraser_width: u32,
     text_size: u32,
     line_width: u32,
+    arrow_width: u32,
     rectangle_width: u32,
     ellipse_width: u32,
 }
@@ -194,9 +210,13 @@ impl Default for Settings {
             before_picker: Tool::Pencil,
             pencil_width: 1,
             brush_width: 8,
+            // A line of text's height in a screenshot.
+            highlighter_width: 16,
             eraser_width: 9,
             text_size: 24,
             line_width: 1,
+            // An arrow points something out: thicker than a line at first.
+            arrow_width: 3,
             rectangle_width: 1,
             ellipse_width: 1,
         }
@@ -228,9 +248,11 @@ impl Settings {
         match self.tool {
             Tool::Pencil => Some(self.pencil_width),
             Tool::Brush => Some(self.brush_width),
+            Tool::Highlighter => Some(self.highlighter_width),
             Tool::Eraser => Some(self.eraser_width),
             Tool::Text => Some(self.text_size),
             Tool::Line => Some(self.line_width),
+            Tool::Arrow => Some(self.arrow_width),
             Tool::Rectangle => Some(self.rectangle_width),
             Tool::Ellipse => Some(self.ellipse_width),
             Tool::Fill | Tool::Picker | Tool::Selection => None,
@@ -253,9 +275,11 @@ impl Settings {
         match self.tool {
             Tool::Pencil => self.pencil_width = w,
             Tool::Brush => self.brush_width = w,
+            Tool::Highlighter => self.highlighter_width = w,
             Tool::Eraser => self.eraser_width = w,
             Tool::Text => self.text_size = w,
             Tool::Line => self.line_width = w,
+            Tool::Arrow => self.arrow_width = w,
             Tool::Rectangle => self.rectangle_width = w,
             Tool::Ellipse => self.ellipse_width = w,
             Tool::Fill | Tool::Picker | Tool::Selection => {}
@@ -301,6 +325,10 @@ impl Settings {
                 width: self.brush_width,
                 soft: self.soft,
             })),
+            Tool::Highlighter => Action::Draw(Tip::Highlighter(Highlighter {
+                color: self.foreground,
+                width: self.highlighter_width,
+            })),
             Tool::Eraser => Action::Draw(Tip::Pencil(Pencil::eraser(self.eraser_width))),
             Tool::Fill => Action::Fill {
                 foreground: self.foreground,
@@ -316,6 +344,7 @@ impl Settings {
                 color: self.foreground,
             }),
             Tool::Line => shape(Kind::Line, self.line_width),
+            Tool::Arrow => shape(Kind::Arrow, self.arrow_width),
             Tool::Rectangle => shape(Kind::Rectangle(self.style), self.rectangle_width),
             Tool::Ellipse => shape(Kind::Ellipse(self.style), self.ellipse_width),
             Tool::Selection => Action::Select,
@@ -431,11 +460,36 @@ mod tests {
         assert_eq!(s.width(), Some(1));
         s.tool = Tool::Brush;
         assert_eq!(s.width(), Some(8));
+        s.tool = Tool::Highlighter;
+        assert_eq!(s.width(), Some(16));
         s.tool = Tool::Fill;
         assert_eq!(s.width(), None);
         s.set_width(30);
         s.tool = Tool::Pencil;
         assert_eq!(s.width(), Some(7));
+    }
+
+    #[test]
+    fn the_highlighter_marks_in_the_foreground_at_its_own_size() {
+        let yellow = Color::rgb(255, 242, 0);
+        let mut s = Settings {
+            foreground: yellow,
+            ..Settings::default()
+        };
+        s.set_tool(Tool::Highlighter);
+        let marker = |width| {
+            Action::Draw(Tip::Highlighter(Highlighter {
+                color: yellow,
+                width,
+            }))
+        };
+        assert_eq!(s.action(), marker(16));
+        s.set_width(24);
+        s.set_tool(Tool::Brush);
+        assert_eq!(s.width(), Some(8));
+        s.set_tool(Tool::Highlighter);
+        assert_eq!(s.action(), marker(24));
+        assert!(!s.has_style());
     }
 
     #[test]
@@ -524,6 +578,17 @@ mod tests {
         assert_eq!(s.action(), shape(Kind::Ellipse(Style::Filled), 3, red));
         s.set_tool(Tool::Line);
         assert_eq!(s.width(), Some(5));
+        // The arrow: no style, 3 px at first, its own size, in the foreground (an arrow
+        // has no fill to draw; the style left Filled makes the unused fill red).
+        s.set_tool(Tool::Arrow);
+        assert!(!s.has_style());
+        assert_eq!(s.width(), Some(3));
+        assert_eq!(s.action(), shape(Kind::Arrow, 3, red));
+        s.set_width(6);
+        s.set_tool(Tool::Line);
+        assert_eq!(s.width(), Some(5));
+        s.set_tool(Tool::Arrow);
+        assert_eq!(s.width(), Some(6));
     }
 
     #[test]
