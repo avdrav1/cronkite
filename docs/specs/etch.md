@@ -104,6 +104,7 @@ The phases of the product plan, one milestone each (`BACKLOG.md`, chain `etch`):
 - **ET1, a Paint replacement:** opening and saving PNG, JPEG, and BMP, brush, fill, colour picker, line, rectangle, ellipse, text.
 - **ET2, image manipulation:** rectangular selection and moving it, cut, copy, and paste through the clipboard, crop, resize image, resize canvas, rotate, flip. ET2's gate is V0.1: a user can create or open an image, draw and erase, pick colours, draw shapes, add text, select and move regions, crop, resize, rotate or flip, copy and paste, undo, and save as a common format.
 - **ET3, desktop polish:** drag and drop, recent files, a better colour chooser, every tool key, crash recovery, clearer errors.
+- **ET4, screenshot markup:** an image from a pipe (`grim - | etch -`) or the clipboard, the arrow and highlighter, redacting a region so it can't be recovered.
 
 ## ET0: canvas prototype
 
@@ -174,6 +175,12 @@ Built so far (ETCH-21 to ETCH-25):
 - **Installing on Windows (WIN-5).** Etch installs for the user alone, without admin rights, from its Setup.exe or `irm https://etch.cronkite.cc/install.ps1 | iex`, into `%LOCALAPPDATA%\Programs\Etch` with GTK inside and a Start menu entry. PNG, JPEG, and BMP images (`.png .jpg .jpeg .bmp`) list it under Open with and in Settings → Default apps; Windows keeps the user's defaults. Settings → Apps uninstalls it; the settings, recent list, and recovery journals in `%APPDATA%\Cronkite\Etch` and `%LOCALAPPDATA%\Cronkite\Etch` stay (uninstalling by hand asks whether to remove them too).
 - **Download page on Windows (WIN-6).** etch.cronkite.cc offers a Windows visitor the Setup.exe on its button, the PowerShell command first under Install, and, for a Setup.exe downloaded in a browser, SmartScreen's way past "Windows protected your PC" (More info → Run anyway); Linux and Mac visitors keep theirs first, and every platform's download stays listed.
 - **Updates (UPD-3).** Etch updates itself (ADR 0012): an install from the installer checks its release folder once each start, off the UI thread, downloads a newer release in the background when its Ed25519 signature and sha256 verify, and runs it from the next start (UPD-2 to UPD-6). "Update Automatically" turns it off (UPD-3): a check item in the menu bar's Help (with About Etch) on Linux, after About Etch in the Etch menu on macOS, and in Help on Windows; on by default, kept in the settings folder's `update` file. `CRONKITE_NO_UPDATE=1` turns it off for one run; off, Etch makes no network request. The first start of a version an update applied says "Updated to Etch X.Y.Z" once, in a banner over the top of its first window that never takes the keys and goes when dismissed or after 20 seconds.
+
+## ET4: screenshot markup
+
+Built so far (ETCH-27):
+
+- **Standard input.** `etch -` reads an image (PNG, JPEG, or BMP, told by its content) from standard input to its end, off the UI thread while its window says "Opening…", so a screenshot tool pipes straight in: `grim - | etch -`, `grim -g "$(slurp)" - | etch -`. The image is in no file, so its window is Untitled and unsaved from the start ("• Untitled"): Save asks where, closing asks first, undo never clears the mark, and it's journaled for crash recovery like any unsaved image. Nothing piped (standard input left on the terminal), nothing read, or bytes that aren't an image Etch opens alert "Cannot open standard input" with the reason, and the window closes. `-` goes with files (`etch - photo.png` opens both); after `--` it's a file named `-`.
 
 ## Non-goals for V0.1
 

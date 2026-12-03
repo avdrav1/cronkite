@@ -99,13 +99,15 @@ struct Journaling {
 
 impl Saver {
     /// The saver of `window`, whose canvas shows the image of `file` (`None`: a new
-    /// image). Adds the window's `save`, `save-as`, and `export` actions, marks the title
+    /// image); `unsaved`: an image in no file (`etch -`), with changes to save from the
+    /// start, which no undo clears. Adds the window's `save`, `save-as`, and `export` actions, marks the title
     /// while there are changes, asks before a window with changes closes, and journals
     /// unsaved changes (unless not to `journal`: a benchmark's window).
     pub fn attach(
         window: &gtk::ApplicationWindow,
         canvas: &Canvas,
         file: Option<Opened>,
+        unsaved: bool,
         journal: bool,
     ) {
         let (path, format, identity) = match file {
@@ -119,7 +121,7 @@ impl Saver {
             format: Cell::new(format),
             identity: Cell::new(identity),
             untitled: window.title().map(String::from).unwrap_or_default(),
-            saved: Cell::new(canvas.position()),
+            saved: Cell::new(if unsaved { None } else { canvas.position() }),
             saving: Cell::new(false),
             waiting: RefCell::new(VecDeque::new()),
             closing: Cell::new(false),
@@ -145,6 +147,10 @@ impl Saver {
                 saver.journal_changed();
             }
         });
+        if unsaved {
+            saver.show_title();
+            saver.journal_changed();
+        }
         window.connect_close_request(move |_| {
             // Text being typed and floating pixels go on the image first: closing never
             // drops them unasked.

@@ -1,6 +1,7 @@
 //! Windows: one per image, with the app's menu bar, the tool column, the canvas, and the
 //! colour row and status bar below; opening files (the command line and File → Open), and
-//! crashed images again to offer their unsaved pixels back ([`crate::recovery`]); the New
+//! standard input (`etch -`), and crashed images again to offer their unsaved pixels back
+//! ([`crate::recovery`]); the New
 //! Image dialog; and the benchmarks (`--bench-stroke`, `--bench-open`). Saving is
 //! [`crate::saving`]'s.
 
@@ -18,6 +19,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use image_model::{Color, Image, Style, MAX_SIDE};
 use std::cell::{Cell, RefCell};
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
@@ -211,6 +213,7 @@ fn open_new(
                     &window,
                     image,
                     None,
+                    false,
                     bench.map(Bench::Stroke),
                     recovered,
                 );
@@ -314,15 +317,7 @@ fn open_with(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let window = new_window(app, &name);
-    let opening = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    opening.set_halign(gtk::Align::Center);
-    opening.set_valign(gtk::Align::Center);
-    let spinner = gtk::Spinner::new();
-    spinner.start();
-    opening.append(&spinner);
-    opening.append(&gtk::Label::new(Some("Opening…")));
-    window.set_child(Some(&suite_ui::notice::host(&opening)));
+    let window = opening_window(app, &name);
     OPEN.with_borrow_mut(|open| open.push((canonical(path), window.downgrade())));
     window.present();
 
@@ -363,7 +358,7 @@ fn open_with(
                     identity,
                 };
                 let recovered = recovery.ok().flatten();
-                show(&app, &window, image, Some(file), bench, recovered);
+                show(&app, &window, image, Some(file), false, bench, recovered);
                 return;
             }
             Ok((Err(e), _, _, recovery)) => (e.to_string(), recovery.err().flatten()),
@@ -385,6 +380,67 @@ fn open_with(
         if let Some(crashed) = crashed {
             recovery::changed(&window, &crashed).await;
         }
+        window.close();
+    });
+}
+
+/// A new window titled `title` that says "Opening…" while its image is read.
+fn opening_window(app: &gtk::Application, title: &str) -> gtk::ApplicationWindow {
+    let window = new_window(app, title);
+    let opening = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    opening.set_halign(gtk::Align::Center);
+    opening.set_valign(gtk::Align::Center);
+    let spinner = gtk::Spinner::new();
+    spinner.start();
+    opening.append(&spinner);
+    opening.append(&gtk::Label::new(Some("Opening…")));
+    window.set_child(Some(&suite_ui::notice::host(&opening)));
+    window
+}
+
+/// `etch -`: the image piped to standard input, read to its end and decoded off the UI
+/// thread, in an Untitled window that says "Opening…" meanwhile. The image is in no file,
+/// so the window starts unsaved: Save asks where, closing asks first, and it's journaled
+/// for crash recovery. Input that isn't an image Etch opens (or none, or standard input
+/// left on the terminal) gives an alert naming standard input, and its window closes.
+pub fn open_stdin(app: &gtk::Application) {
+    let window = opening_window(app, &untitled(app));
+    window.present();
+    let app = app.clone();
+    glib::spawn_future_local(async move {
+        let read = gio::spawn_blocking(|| {
+            let stdin = std::io::stdin();
+            if stdin.is_terminal() {
+                return Err("Nothing was piped to it: try `grim - | etch -`.".to_owned());
+            }
+            let t = Instant::now();
+            let read = image_io::read_from(stdin.lock()).map_err(|e| match e {
+                image_io::OpenError::Empty => "Nothing came in on it.".to_owned(),
+                e => e.to_string(),
+            });
+            read.map(|(image, _)| (image, t.elapsed()))
+        })
+        .await;
+        let error = match read {
+            Ok(Ok((image, took))) => {
+                let (w, h) = (image.width(), image.height());
+                let ms = took.as_secs_f64() * 1e3;
+                tracing::info!("opened standard input: {w}×{h} in {ms:.0} ms");
+                show(&app, &window, image, None, true, None, None);
+                return;
+            }
+            Ok(Err(e)) => e,
+            Err(_) => "Reading it failed unexpectedly.".to_owned(),
+        };
+        eprintln!("etch: cannot open standard input: {error}");
+        let _ = gtk::AlertDialog::builder()
+            .message("Cannot open standard input")
+            .detail(&error)
+            .buttons(["Close"])
+            .modal(true)
+            .build()
+            .choose_future(Some(&window))
+            .await;
         window.close();
     });
 }
@@ -962,11 +1018,14 @@ fn colour_row(controls: &Rc<Controls>) -> gtk::Box {
 /// Fill `window` with the image's view: the tool column, the canvas showing `image` (of
 /// `file`; `None` for a new image), the colour row, and the status bar; then run `bench`,
 /// if given, or offer back a crashed session's pixels, `recovered`.
+/// `window` shows `image`, read from `file` (`None`: a new image, or one from no file);
+/// `unsaved`: it's in no file yet, so it starts with changes to save (`etch -`).
 fn show(
     app: &gtk::Application,
     window: &gtk::ApplicationWindow,
     image: Image,
     file: Option<Opened>,
+    unsaved: bool,
     bench: Option<Bench>,
     recovered: Option<Recovered>,
 ) {
@@ -1180,7 +1239,7 @@ fn show(
             image_menu::update(&window, canvas);
         }
     });
-    Saver::attach(window, &canvas, file, bench.is_none());
+    Saver::attach(window, &canvas, file, unsaved, bench.is_none());
     window.present();
     canvas.grab_focus();
     match bench {

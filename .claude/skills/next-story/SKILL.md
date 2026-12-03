@@ -12,7 +12,7 @@ Build exactly one backlog story per run, prove its acceptance criterion, and lea
 | Brick | `brick` | ENG, GRID, FML, XLSX, STYLE, PKG, … | S0, M0–M5 | `apps/brick/docs/SPEC.md`, `apps/brick/docs/decisions/`, `apps/brick/docs/BENCHMARKS.md` | `scripts/check_*.sh` named in the story |
 | Slate | `slate` | SLATE-* | SL0–SL4 | `docs/specs/slate.md`, ADRs 0003, 0005, 0007–0009 | `scripts/check_slate.sh` |
 | Frame | `frame` | FRAME-* | FR0, FR1 | `docs/specs/frame.md`, ADRs 0004, 0006 | `scripts/check_frame.sh` |
-| Etch | `etch` | ETCH-* | ET0–ET3 | `docs/specs/etch.md`, ADR 0010 | `scripts/check_etch.sh` |
+| Etch | `etch` | ETCH-* | ET0–ET4 | `docs/specs/etch.md`, ADR 0010 | `scripts/check_etch.sh` |
 
 ## 1. Pick the story
 

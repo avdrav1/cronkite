@@ -1,11 +1,12 @@
 //! Etch: a fast, lightweight Linux-native raster image editor.
 //!
-//! Usage: `etch [FILE...] [--version] [--bench-stroke FRAMES] [--bench-open FILE]`
+//! Usage: `etch [FILE...] [-] [--version] [--bench-stroke FRAMES] [--bench-open FILE]`
 //!
 //! Each image has its own window (docs/specs/etch.md, ADR 0010) with a menu bar, the
 //! canvas, and a status bar. `etch` opens a blank white 1024×768 image; `etch FILE...`
 //! opens each PNG, JPEG, or BMP file in a window of its own, read off the UI thread, as do
-//! files dropped on a window.
+//! files dropped on a window; `-` reads one from standard input (`grim - | etch -`) into an
+//! Untitled window, unsaved.
 //! File → New Image (Ctrl+N) asks for a size and a background (white, transparent, or the
 //! background colour), remembered across runs; File → Open (Ctrl+O) picks a file, File →
 //! Open Recent lists the last ten opened or saved, and Save (Ctrl+S), Save As
@@ -45,11 +46,14 @@ const APP: AppKind = AppKind::Etch;
 /// The desktop entry and icon take this name (packaging/dev.cronkite.Etch.*), so docks
 /// match the window to its entry.
 const APP_ID: &str = APP.app_id();
-const USAGE: &str = "usage: etch [FILE...] [--version] [--bench-stroke FRAMES] [--bench-open FILE]";
+const USAGE: &str =
+    "usage: etch [FILE...] [-] [--version] [--bench-stroke FRAMES] [--bench-open FILE]";
 
 #[derive(Default)]
 struct Args {
     files: Vec<PathBuf>,
+    /// `-`: an image from standard input.
+    stdin: bool,
     /// `--bench-stroke FRAMES`.
     stroke: Option<u32>,
     /// `--bench-open FILE`.
@@ -77,12 +81,14 @@ fn parse_args() -> Result<Args, String> {
                 let file = it.next().ok_or("--bench-open needs a file")?;
                 args.open = Some(file.into());
             }
+            // Standard input; after `--`, `-` is a file of that name.
+            Some("-") => args.stdin = true,
             Some("--") => args.files.extend(it.by_ref().map(PathBuf::from)),
             Some(s) if s.starts_with("--") => return Err(format!("unexpected argument {s:?}")),
             _ => args.files.push(a.into()),
         }
     }
-    if (args.stroke.is_some() || args.open.is_some()) && !args.files.is_empty()
+    if (args.stroke.is_some() || args.open.is_some()) && (!args.files.is_empty() || args.stdin)
         || args.stroke.is_some() && args.open.is_some()
     {
         return Err("a benchmark runs alone".to_owned());
@@ -138,6 +144,11 @@ fn main() -> glib::ExitCode {
         window.connect_map(|_| suite_update::start(APP, env!("CARGO_PKG_VERSION")));
     });
     app.connect_startup(window::install_app_actions);
+    // `etch -`: standard input's image, before any file's; its window keeps `activate`
+    // from opening a blank one.
+    if args.stdin {
+        app.connect_startup(window::open_stdin);
+    }
     // Files, from the command line or the system (Finder), each open in their own window
     // (`suite_ui::launch`); a benchmark's window opens on `activate`.
     app.connect_open(|app, files, _| {

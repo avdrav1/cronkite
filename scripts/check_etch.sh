@@ -269,6 +269,17 @@
 #      edges: only its light and grey, over the image's whole rectangle (400x300 device
 #      pixels at scale 1, 800x600 at 2, 600x450 at 1.5), the line around the image right
 #      outside it.
+# ETCH-27 acceptance: an image from standard input.
+#  32. `cat t.png | etch -` shows section 11's image in a window titled "• Untitled" (no
+#      file holds it: unsaved from the start), 400×300, its red, checkerboard, and blended
+#      quarters on screen; the read is logged ("opened standard input: 400×300 in N ms",
+#      off the UI thread). Ctrl+W asks to save “Untitled”, and Cancel keeps it. Ctrl+S asks
+#      where (Save As, Untitled.png); /tmp/piped.png has t.png's pixels exactly, alpha too,
+#      and the window becomes piped.png. `grim - | tee grab.png | etch -` shows the screen
+#      grab (1280×720), saved with grab.png's pixels exactly. `etch - </dev/null` alerts
+#      "Cannot open standard input" ("Nothing came in on it."), and closing the alert ends
+#      etch; t.png cut short alerts that it's a damaged PNG. `cat t.png | etch - c.jpg`
+#      opens both: "• Untitled" and c.jpg.
 # Needs docker. VERBOSE=1 prints the transcript; SHOTS=DIR saves screenshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -599,9 +610,12 @@ elif cmd == "rgba":
         out.append(bytes(data[y * rs + x * nc:y * rs + x * nc + nc]).hex())
     print(*out)
 elif cmd == "same":
-    # Whether two image files have the same size and every pixel the same, alpha too.
+    # Whether two image files have the same size and every pixel the same, alpha too (an
+    # image without alpha, a screen grab, as opaque RGBA).
     def rows(path):
         p = GdkPixbuf.Pixbuf.new_from_file(path)
+        if not p.get_has_alpha():
+            p = p.add_alpha(False, 0, 0, 0)
         rs, n, data = p.get_rowstride(), p.get_width() * p.get_n_channels(), p.get_pixels()
         return p.get_width(), p.get_height(), [bytes(data[y * rs:y * rs + n]) for y in range(p.get_height())]
     print("same" if rows(sys.argv[2]) == rows(sys.argv[3]) else "different")
@@ -1649,6 +1663,37 @@ session() {
   quit
   grep -E "journaled|restored| (WARN|ERROR) |panicked|CRITICAL" /tmp/recovery.log | sed -E "s/^.* INFO etch::[a-z_]+: //; s/^/log: /"
 
+  echo "== 32 stdin"
+  title() { python3 /tmp/a11y.py text | grep -E "^(• )?(Untitled|piped\.png|grabbed\.png|c\.jpg)$" | sort | paste -sd,; }
+  piped() { etch - "$@" >>/tmp/stdin.log 2>&1 & sleep 3; }
+  saveas() { keys -M ctrl s -m ctrl; sleep 1.5; shown "$2" | grep -E "^$2: (Save As|Untitled\.png)$"
+    keys -M ctrl a -m ctrl; keys "$1"; keys -k Return; sleep 3; }
+  cat /tmp/t.png | piped
+  echo "piped: $(title)"; shown piped | grep -E "^piped: [0-9]+×[0-9]+$"
+  shot piped; px opened /tmp/shot.png 400 300 | sed "s/^/piped: /"
+  keys -M ctrl w -m ctrl; sleep 1; shown close | grep -E "^close: Save changes to"
+  python3 /tmp/a11y.py press Cancel; sleep 1
+  echo "cancelled: $(pgrep -x etch >/dev/null && echo running) $(title)"
+  saveas /tmp/piped.png piped-saveas
+  echo "saved: $(title) $(px same /tmp/piped.png /tmp/t.png)"
+  quit
+  grim - | tee /tmp/grab.png | piped
+  echo "grabbed: $(title)"; shown grabbed | grep -E "^grabbed: [0-9]+×[0-9]+$"
+  saveas /tmp/grabbed.png grab-saveas
+  echo "grab saved: $(title) $(px same /tmp/grabbed.png /tmp/grab.png)"
+  quit
+  piped </dev/null
+  shot stdin-empty; shown empty | grep -E "Cannot open standard input|Nothing came in"
+  keys -k Return; sleep 1.5
+  pgrep -x etch >/dev/null && echo "empty closed: running" || echo "empty closed: exited"
+  head -c 200 /tmp/t.png | piped
+  shown cut | grep -E "Cannot open standard input|damaged"
+  quit
+  cat /tmp/t.png | piped /tmp/c.jpg
+  echo "both: $(title)"
+  quit
+  grep -E "standard input|panicked|CRITICAL" /tmp/stdin.log | sed -E "s/^.* INFO etch::[a-z_]+: //; s/^/log: /"
+
   echo "== 31 seams"
   # Each way a new etch, its renderer logged: the default one, then cairo (the software
   # renderer of GTK); at output scale 1, then 2, then 1.5.
@@ -2101,6 +2146,28 @@ for s in 1 2 1.5; do
     check "$w ... and of 1501x1001 fitted" "31 seams" "^s$s $r 1501x1001 [0-9.]+%: [0-9]+x[0-9]+ off 0 framed$"
   done
 done
+# ETCH-27: an image from standard input.
+check "32: cat t.png | etch - opens it unsaved, untitled" "32 stdin" "^piped: • Untitled$"
+check "32: ... 400×300" "32 stdin" "^piped: 400×300$"
+check "32: ... its opaque half red on screen" "32 stdin" "^piped: red all$"
+check "32: ... its transparent quarter the checkerboard" "32 stdin" "^piped: checker all light 1 grey 1 green 0$"
+check "32: ... its half-transparent quarter blended" "32 stdin" "^piped: blended all$"
+check "32: ... read off the UI thread, logged" "32 stdin" "^log: opened standard input: 400×300 in [0-9]+ ms$"
+check "32: closing asks to save it first" "32 stdin" "^close: Save changes to “Untitled” before closing\?$"
+check "32: ... and Cancel keeps it" "32 stdin" "^cancelled: running • Untitled$"
+check "32: Ctrl+S asks where" "32 stdin" "^piped-saveas: Save As$"
+check "32: ... offering Untitled.png" "32 stdin" "^piped-saveas: Untitled\.png$"
+check "32: saved, the window is piped.png and the file has t.png's pixels exactly" "32 stdin" "^saved: piped\.png same$"
+check "32: grim - | etch - shows the screen grab" "32 stdin" "^grabbed: • Untitled$"
+check "32: ... 1280×720" "32 stdin" "^grabbed: 1280×720$"
+check "32: ... saved with the grab's pixels exactly" "32 stdin" "^grab saved: grabbed\.png same$"
+check "32: nothing on standard input alerts naming it" "32 stdin" "^empty: Cannot open standard input$"
+check "32: ... saying nothing came in" "32 stdin" "^empty: Nothing came in on it\.$"
+check "32: ... and closing the alert ends etch" "32 stdin" "^empty closed: exited$"
+check "32: a cut-short PNG alerts naming standard input" "32 stdin" "^cut: Cannot open standard input$"
+check "32: ... and that it's damaged" "32 stdin" "^cut: It's a damaged or incomplete PNG image"
+check "32: etch - c.jpg opens both" "32 stdin" "^both: (• Untitled,c\.jpg|c\.jpg,• Untitled)$"
+absent "32: no panics" "32 stdin" "^log: .*(panicked|CRITICAL)"
 absent "the app logs no errors or panics" "app log" "^etch:|panicked|CRITICAL"
 bench=$(section "8 bench" | sed -n "s/^bench: //p")
 if [ -z "$bench" ]; then echo "FAIL 8: --bench-stroke printed nothing"; fail=1; else
