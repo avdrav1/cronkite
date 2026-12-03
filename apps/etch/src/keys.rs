@@ -255,6 +255,7 @@ pub const BINDINGS: &[Binding] = &[
     tool("t", Tool::Text),
     tool("r", Tool::Rectangle),
     tool("l", Tool::Line),
+    tool("a", Tool::Arrow),
     tool("s", Tool::Selection),
     tool("o", Tool::Ellipse),
     bind(M::NONE, "x", Command::Swap, Window),

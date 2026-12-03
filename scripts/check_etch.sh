@@ -287,6 +287,14 @@
 #      with Untitled closed, its red, checkerboard, and blended quarters show on screen,
 #      the conversion logged; Ctrl+W asks to save it, Cancel keeps it; saved
 #      (/tmp/clipped.png) it has t.png's pixels exactly, alpha too.
+# ETCH-29 acceptance: the arrow.
+#  34. On a blank image at 100%, A picks the arrow (the tool column shows it on), which has
+#      no style, at size 3. A rightward drag held still before its release previews it
+#      while the title stays "Untitled": the shaft along the pointer's path, a filled head
+#      at the release point (dark pixels just behind the tip, above and below the shaft),
+#      nothing past the tip; Escape drops it and the release then draws nothing. Dragged
+#      again it lands as previewed (as much ink around it), marking the title (screenshot);
+#      one Ctrl+Z removes it entirely, and Ctrl+Y gives it back.
 # Needs docker. VERBOSE=1 prints the transcript; SHOTS=DIR saves screenshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -1723,6 +1731,32 @@ session() {
   quit
   grep -E "clipboard|panicked|CRITICAL" /tmp/clipnew.log | sed -E "s/^.* INFO etch::[a-z_]+: //; s/^/log: /"
 
+  echo "== 34 arrow"
+  etch >>/tmp/app.log 2>&1 & sleep 3
+  keys -M ctrl 0 -m ctrl
+  title() { python3 /tmp/a11y.py text | grep -E "^(• )?Untitled$" | head -1; }
+  tool() { python3 /tmp/a11y.py state $1 2>&1 | sed "s/^no toggle button.*/hidden/"; }
+  size() { python3 /tmp/a11y.py text | grep -A1 "^Size$" | tail -1; }
+  held() { python3 /scripts/dnd_helpers.py drag $1 $2 $3 $4 6 & d=$!; sleep 3.5; }
+  dark() { px count /tmp/shot.png $1 $2 $3 $4 000000; }
+  read mx my <<<"$(px centre)"
+  l=$((mx - 150)); r=$((mx + 150))
+  # The head (18 px long and wide at size 3) behind the tip, off the shaft; past the tip.
+  wings() { echo "above $(dark $((r - 14)) $((my - 7)) $((r - 6)) $((my - 3))) below $(dark $((r - 14)) $((my + 4)) $((r - 6)) $((my + 8))) past $(dark $((r + 3)) $((my - 10)) $((r + 20)) $((my + 10)))"; }
+  around() { dark $((l - 10)) $((my - 20)) $((r + 10)) $((my + 20)); }
+  keys a; echo "key a: arrow $(tool Arrow) line $(tool Line) style $(tool Outline) size $(size)"
+  held $l $my $r $my; shot arrow-held
+  echo "arrow held: $(title) shaft $(px line /tmp/shot.png $l $my $((r - 20)) $my) $(wings)"
+  keys -k Escape; shot arrow-escaped; echo "arrow escaped: ink $(px ink /tmp/shot.png)"
+  wait $d; sleep 0.5; shot arrow-released
+  echo "arrow released: $(title) ink $(px ink /tmp/shot.png)"
+  held $l $my $r $my; shot arrow-held2; before=$(around)
+  wait $d; sleep 0.5; shot arrow-drawn
+  echo "arrow drawn: $(title) same $(same "$before" "$(around)") $(wings)"
+  keys -M ctrl z -m ctrl; shot arrow-undone; echo "arrow undone: $(title) ink $(px ink /tmp/shot.png)"
+  keys -M ctrl y -m ctrl; shot arrow-redone; echo "arrow redone: $(title) same $(same "$before" "$(around)")"
+  quit
+
   echo "== 31 seams"
   # Each way a new etch, its renderer logged: the default one, then cairo (the software
   # renderer of GTK); at output scale 1, then 2, then 1.5.
@@ -2210,6 +2244,15 @@ check "33: closing asks to save it first" "33 new from clipboard" "^close: Save 
 check "33: ... and Cancel keeps it" "33 new from clipboard" "^cancelled: running • Untitled 2$"
 check "33: saved, it has t.png's pixels exactly, alpha too" "33 new from clipboard" "^saved: clipped\.png same$"
 absent "33: no panics" "33 new from clipboard" "^log: .*(panicked|CRITICAL)"
+# ETCH-29: the arrow.
+check "34: A picks the arrow, with no style, at size 3" "34 arrow" "^key a: arrow on line off style hidden size 3$"
+check "34: a held drag previews the shaft along the pointer's path, the image untouched" "34 arrow" "^arrow held: Untitled shaft 41/41 "
+check "34: ... and a filled head at the release point, nothing past the tip" "34 arrow" "^arrow held: .* above (all|[1-9][0-9]*/[0-9]+) below (all|[1-9][0-9]*/[0-9]+) past 0/[0-9]+$"
+check "34: Escape drops it" "34 arrow" "^arrow escaped: ink 0$"
+check "34: ... and the release then draws nothing" "34 arrow" "^arrow released: Untitled ink 0$"
+check "34: the release lands it as previewed, marking the title" "34 arrow" "^arrow drawn: • Untitled same yes above (all|[1-9][0-9]*/[0-9]+) below (all|[1-9][0-9]*/[0-9]+) past 0/[0-9]+$"
+check "34: one Ctrl+Z removes it entirely" "34 arrow" "^arrow undone: Untitled ink 0$"
+check "34: ... and Ctrl+Y gives it back" "34 arrow" "^arrow redone: • Untitled same yes$"
 absent "the app logs no errors or panics" "app log" "^etch:|panicked|CRITICAL"
 bench=$(section "8 bench" | sed -n "s/^bench: //p")
 if [ -z "$bench" ]; then echo "FAIL 8: --bench-stroke printed nothing"; fail=1; else

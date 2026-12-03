@@ -24,6 +24,7 @@ pub enum Tool {
     Picker,
     Text,
     Line,
+    Arrow,
     Rectangle,
     Ellipse,
     Selection,
@@ -56,7 +57,7 @@ pub enum Action {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 10] = [
+    pub const ALL: [Tool; 11] = [
         Tool::Pencil,
         Tool::Brush,
         Tool::Eraser,
@@ -64,6 +65,7 @@ impl Tool {
         Tool::Picker,
         Tool::Text,
         Tool::Line,
+        Tool::Arrow,
         Tool::Rectangle,
         Tool::Ellipse,
         Tool::Selection,
@@ -79,6 +81,7 @@ impl Tool {
             Tool::Picker => "picker",
             Tool::Text => "text",
             Tool::Line => "line",
+            Tool::Arrow => "arrow",
             Tool::Rectangle => "rectangle",
             Tool::Ellipse => "ellipse",
             Tool::Selection => "selection",
@@ -98,6 +101,7 @@ impl Tool {
             Tool::Picker => "Colour Picker",
             Tool::Text => "Text",
             Tool::Line => "Line",
+            Tool::Arrow => "Arrow",
             Tool::Rectangle => "Rectangle",
             Tool::Ellipse => "Ellipse",
             Tool::Selection => "Selection",
@@ -134,6 +138,8 @@ impl Tool {
             Tool::Text => "M 3 5 L 3 2.5 L 13 2.5 L 13 5 M 8 2.5 L 8 13.5 M 5.5 13.5 L 10.5 13.5",
             // A line rising right.
             Tool::Line => "M 2.5 13.5 L 13.5 2.5",
+            // A line rising right, its head at the top right.
+            Tool::Arrow => "M 2.5 13.5 L 13.5 2.5 M 7.5 2.5 L 13.5 2.5 L 13.5 8.5",
             // A rectangle, wider than tall.
             Tool::Rectangle => "M 2 4 L 14 4 L 14 12 L 2 12 Z",
             // An ellipse, wider than tall.
@@ -175,6 +181,7 @@ pub struct Settings {
     eraser_width: u32,
     text_size: u32,
     line_width: u32,
+    arrow_width: u32,
     rectangle_width: u32,
     ellipse_width: u32,
 }
@@ -197,6 +204,8 @@ impl Default for Settings {
             eraser_width: 9,
             text_size: 24,
             line_width: 1,
+            // An arrow points something out: thicker than a line at first.
+            arrow_width: 3,
             rectangle_width: 1,
             ellipse_width: 1,
         }
@@ -231,6 +240,7 @@ impl Settings {
             Tool::Eraser => Some(self.eraser_width),
             Tool::Text => Some(self.text_size),
             Tool::Line => Some(self.line_width),
+            Tool::Arrow => Some(self.arrow_width),
             Tool::Rectangle => Some(self.rectangle_width),
             Tool::Ellipse => Some(self.ellipse_width),
             Tool::Fill | Tool::Picker | Tool::Selection => None,
@@ -256,6 +266,7 @@ impl Settings {
             Tool::Eraser => self.eraser_width = w,
             Tool::Text => self.text_size = w,
             Tool::Line => self.line_width = w,
+            Tool::Arrow => self.arrow_width = w,
             Tool::Rectangle => self.rectangle_width = w,
             Tool::Ellipse => self.ellipse_width = w,
             Tool::Fill | Tool::Picker | Tool::Selection => {}
@@ -316,6 +327,7 @@ impl Settings {
                 color: self.foreground,
             }),
             Tool::Line => shape(Kind::Line, self.line_width),
+            Tool::Arrow => shape(Kind::Arrow, self.arrow_width),
             Tool::Rectangle => shape(Kind::Rectangle(self.style), self.rectangle_width),
             Tool::Ellipse => shape(Kind::Ellipse(self.style), self.ellipse_width),
             Tool::Selection => Action::Select,
@@ -524,6 +536,17 @@ mod tests {
         assert_eq!(s.action(), shape(Kind::Ellipse(Style::Filled), 3, red));
         s.set_tool(Tool::Line);
         assert_eq!(s.width(), Some(5));
+        // The arrow: no style, 3 px at first, its own size, in the foreground (an arrow
+        // has no fill to draw; the style left Filled makes the unused fill red).
+        s.set_tool(Tool::Arrow);
+        assert!(!s.has_style());
+        assert_eq!(s.width(), Some(3));
+        assert_eq!(s.action(), shape(Kind::Arrow, 3, red));
+        s.set_width(6);
+        s.set_tool(Tool::Line);
+        assert_eq!(s.width(), Some(5));
+        s.set_tool(Tool::Arrow);
+        assert_eq!(s.width(), Some(6));
     }
 
     #[test]

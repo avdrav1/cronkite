@@ -81,7 +81,7 @@ Every change undoes and redoes: strokes, erasing, fills, shapes, text, crop, res
 | Ctrl+R | Resize Image |
 | Ctrl+Shift+R | Resize Canvas |
 | Ctrl+H, Ctrl+G, Ctrl+J | Rotate 90° Right, Rotate 90° Left, Rotate 180° |
-| P, B, E, F, I, T, R, L, S | Pencil, Brush, Eraser, Fill, Colour picker, Text, Rectangle, Line, Selection (Ellipse: O) |
+| P, B, E, F, I, T, R, L, A, S | Pencil, Brush, Eraser, Fill, Colour picker, Text, Rectangle, Line, Arrow, Selection (Ellipse: O) |
 | X | Swap the foreground and background colours |
 
 Tool keys and X work only while no text is being typed (the size field included). No key is bound twice.
@@ -178,10 +178,11 @@ Built so far (ETCH-21 to ETCH-25):
 
 ## ET4: screenshot markup
 
-Built so far (ETCH-27, ETCH-28):
+Built so far (ETCH-27 to ETCH-29):
 
 - **Standard input.** `etch -` reads an image (PNG, JPEG, or BMP, told by its content) from standard input to its end, off the UI thread while its window says "Opening…", so a screenshot tool pipes straight in: `grim - | etch -`, `grim -g "$(slurp)" - | etch -`. The image is in no file, so its window is Untitled and unsaved from the start ("• Untitled"): Save asks where, closing asks first, undo never clears the mark, and it's journaled for crash recovery like any unsaved image. Nothing piped (standard input left on the terminal), nothing read, or bytes that aren't an image Etch opens alert "Cannot open standard input" with the reason, and the window closes. `-` goes with files (`etch - photo.png` opens both); after `--` it's a file named `-`.
 - **New from Clipboard.** File → New from Clipboard (Ctrl+Shift+V) opens the clipboard's image, from Etch or another app, in a new Untitled window at its own size, alpha kept, converted off the UI thread while the window says "Opening…". Like a piped image it's in no file, so it starts unsaved. The item is enabled only while the clipboard offers an image (on Wayland Etch learns what the clipboard holds while one of its windows has the keys); an image over 16384 px a side alerts "Cannot open the clipboard's image" with the reason.
+- **Arrow.** The arrow (A, after the line in the tool column) is a shape like the line, hard-edged in the foreground, 3 px at first with its own size: a filled triangular head whose tip is where the drag ends, 6 + 4 × the size long and as wide (never longer than the arrow), and a shaft that is the line tool's pixels from the drag's start to the middle of the head's base, so a wide shaft's round end stays inside the head. It previews while dragged, Escape drops it, Shift keeps it to the eight directions 45° apart, the release lands it as one undo step, and a drag that ends where it began draws nothing.
 
 ## Non-goals for V0.1
 
