@@ -98,6 +98,21 @@ impl Brush {
         a: (i64, i64),
         b: (i64, i64),
     ) -> Option<Rect> {
+        let color = self.color;
+        self.paint(image, before, cover, a, b, |was, c| over(was, color, c))
+    }
+
+    /// [`Brush::segment`] with another blend: `blend(was, coverage)` is a pixel's colour
+    /// at `coverage` over `was`, the pixel before the stroke (the highlighter multiplies).
+    pub(crate) fn paint(
+        &self,
+        image: &mut Image,
+        before: &mut Saved,
+        cover: &mut Coverage,
+        a: (i64, i64),
+        b: (i64, i64),
+        blend: impl Fn(Color, u8) -> Color,
+    ) -> Option<Rect> {
         let rect = self.bounds(image, a, b)?;
         before.cover(image, rect);
         let (a, b) = (self.centre(a), self.centre(b));
@@ -119,7 +134,7 @@ impl Brush {
                         cov[k] = c;
                         let o = (((y - tile.y) * tile.width + (x - tile.x)) * 4) as usize;
                         let was = Color::from_bytes(orig[o..o + 4].try_into().unwrap());
-                        image.set_pixel(x, y, over(was, self.color, c));
+                        image.set_pixel(x, y, blend(was, c));
                     }
                 }
             }

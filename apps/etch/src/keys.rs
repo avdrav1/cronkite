@@ -249,6 +249,7 @@ pub const BINDINGS: &[Binding] = &[
     // The tools, the colours, and panning.
     tool("p", Tool::Pencil),
     tool("b", Tool::Brush),
+    tool("h", Tool::Highlighter),
     tool("e", Tool::Eraser),
     tool("f", Tool::Fill),
     tool("i", Tool::Picker),

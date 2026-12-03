@@ -2,7 +2,9 @@
 
 use crate::brush::Coverage;
 use crate::geom::{join, pixel};
-use crate::{Blend, Brush, Color, Fill, Floating, Image, Pencil, Rect, Shape, Transform, TILE};
+use crate::{
+    Blend, Brush, Color, Fill, Floating, Highlighter, Image, Pencil, Rect, Shape, Transform, TILE,
+};
 use std::collections::BTreeMap;
 
 /// What a stroke draws with.
@@ -12,6 +14,14 @@ pub enum Tip {
     Pencil(Pencil),
     /// A disc composited over what's there, hard or soft.
     Brush(Brush),
+    /// A hard disc multiplying what's there by its colour.
+    Highlighter(Highlighter),
+}
+
+impl From<Highlighter> for Tip {
+    fn from(h: Highlighter) -> Tip {
+        Tip::Highlighter(h)
+    }
 }
 
 impl From<Pencil> for Tip {
@@ -32,6 +42,7 @@ impl Tip {
         match self {
             Tip::Pencil(p) => p.width,
             Tip::Brush(b) => b.width,
+            Tip::Highlighter(h) => h.width,
         }
     }
 
@@ -51,6 +62,7 @@ impl Tip {
                 p.line(image, a, b)
             }
             Tip::Brush(brush) => brush.segment(image, before, cover, a, b),
+            Tip::Highlighter(h) => h.segment(image, before, cover, a, b),
         }
     }
 }
@@ -83,6 +95,14 @@ impl Stroke {
                         changed,
                         brush.segment(image, &mut before, &mut cover, prev, p),
                     );
+                    prev = p;
+                }
+            }
+            // So does the highlighter: each pixel multiplied once, from before the stroke.
+            Tip::Highlighter(h) => {
+                let (mut before, mut cover) = (Saved::default(), Coverage::default());
+                for &p in &self.points {
+                    changed = join(changed, h.segment(image, &mut before, &mut cover, prev, p));
                     prev = p;
                 }
             }

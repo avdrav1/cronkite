@@ -6,7 +6,7 @@ use crate::text::{TextLook, DEFAULT_FAMILY};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, graphene, gsk};
-use image_model::{Brush, Color, Kind, Pencil, ShapeTool, Style, Tip};
+use image_model::{Brush, Color, Highlighter, Kind, Pencil, ShapeTool, Style, Tip};
 
 /// The widths a tool's size can take, in image pixels.
 pub const SIZES: std::ops::RangeInclusive<u32> = 1..=100;
@@ -19,6 +19,7 @@ pub enum Tool {
     #[default]
     Pencil,
     Brush,
+    Highlighter,
     Eraser,
     Fill,
     Picker,
@@ -57,9 +58,10 @@ pub enum Action {
 }
 
 impl Tool {
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Pencil,
         Tool::Brush,
+        Tool::Highlighter,
         Tool::Eraser,
         Tool::Fill,
         Tool::Picker,
@@ -76,6 +78,7 @@ impl Tool {
         match self {
             Tool::Pencil => "pencil",
             Tool::Brush => "brush",
+            Tool::Highlighter => "highlighter",
             Tool::Eraser => "eraser",
             Tool::Fill => "fill",
             Tool::Picker => "picker",
@@ -96,6 +99,7 @@ impl Tool {
         match self {
             Tool::Pencil => "Pencil",
             Tool::Brush => "Brush",
+            Tool::Highlighter => "Highlighter",
             Tool::Eraser => "Eraser",
             Tool::Fill => "Fill",
             Tool::Picker => "Colour Picker",
@@ -121,6 +125,10 @@ impl Tool {
             // A brush leaning right: its handle, the ferrule, and the bristles' rounded tip.
             Tool::Brush => {
                 "M 14 2 L 9 7 M 7 6.5 L 9.5 9 M 8 8 C 5.5 7 3.5 9 3.5 11.5 C 3.5 12.8 3 13.5 2 14 C 5.5 14.5 9 12 8 8 Z"
+            }
+            // A marker leaning right: its barrel, the chisel tip, and the stroke it leaves.
+            Tool::Highlighter => {
+                "M 13.5 2.5 L 7 9 L 9 11 L 15.5 4.5 Z M 7 9 L 5 11.5 L 6.5 13 L 9 11 M 1 14.5 L 7 14.5"
             }
             // A tilted block, its band, and the line it rubs along.
             Tool::Eraser => {
@@ -178,6 +186,7 @@ pub struct Settings {
     before_picker: Tool,
     pencil_width: u32,
     brush_width: u32,
+    highlighter_width: u32,
     eraser_width: u32,
     text_size: u32,
     line_width: u32,
@@ -201,6 +210,8 @@ impl Default for Settings {
             before_picker: Tool::Pencil,
             pencil_width: 1,
             brush_width: 8,
+            // A line of text's height in a screenshot.
+            highlighter_width: 16,
             eraser_width: 9,
             text_size: 24,
             line_width: 1,
@@ -237,6 +248,7 @@ impl Settings {
         match self.tool {
             Tool::Pencil => Some(self.pencil_width),
             Tool::Brush => Some(self.brush_width),
+            Tool::Highlighter => Some(self.highlighter_width),
             Tool::Eraser => Some(self.eraser_width),
             Tool::Text => Some(self.text_size),
             Tool::Line => Some(self.line_width),
@@ -263,6 +275,7 @@ impl Settings {
         match self.tool {
             Tool::Pencil => self.pencil_width = w,
             Tool::Brush => self.brush_width = w,
+            Tool::Highlighter => self.highlighter_width = w,
             Tool::Eraser => self.eraser_width = w,
             Tool::Text => self.text_size = w,
             Tool::Line => self.line_width = w,
@@ -311,6 +324,10 @@ impl Settings {
                 color: self.foreground,
                 width: self.brush_width,
                 soft: self.soft,
+            })),
+            Tool::Highlighter => Action::Draw(Tip::Highlighter(Highlighter {
+                color: self.foreground,
+                width: self.highlighter_width,
             })),
             Tool::Eraser => Action::Draw(Tip::Pencil(Pencil::eraser(self.eraser_width))),
             Tool::Fill => Action::Fill {
@@ -443,11 +460,36 @@ mod tests {
         assert_eq!(s.width(), Some(1));
         s.tool = Tool::Brush;
         assert_eq!(s.width(), Some(8));
+        s.tool = Tool::Highlighter;
+        assert_eq!(s.width(), Some(16));
         s.tool = Tool::Fill;
         assert_eq!(s.width(), None);
         s.set_width(30);
         s.tool = Tool::Pencil;
         assert_eq!(s.width(), Some(7));
+    }
+
+    #[test]
+    fn the_highlighter_marks_in_the_foreground_at_its_own_size() {
+        let yellow = Color::rgb(255, 242, 0);
+        let mut s = Settings {
+            foreground: yellow,
+            ..Settings::default()
+        };
+        s.set_tool(Tool::Highlighter);
+        let marker = |width| {
+            Action::Draw(Tip::Highlighter(Highlighter {
+                color: yellow,
+                width,
+            }))
+        };
+        assert_eq!(s.action(), marker(16));
+        s.set_width(24);
+        s.set_tool(Tool::Brush);
+        assert_eq!(s.width(), Some(8));
+        s.set_tool(Tool::Highlighter);
+        assert_eq!(s.action(), marker(24));
+        assert!(!s.has_style());
     }
 
     #[test]

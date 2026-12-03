@@ -295,6 +295,13 @@
 #      nothing past the tip; Escape drops it and the release then draws nothing. Dragged
 #      again it lands as previewed (as much ink around it), marking the title (screenshot);
 #      one Ctrl+Z removes it entirely, and Ctrl+Y gives it back.
+# ETCH-30 acceptance: the highlighter.
+#  35. On a blank image at 100%, "Highlight me" typed with the text tool (24 px, black) and
+#      put on the image; Yellow the foreground, H picks the highlighter (the tool column
+#      shows it on, the brush off), size 16 at first, 30 set; a drag across the text marks
+#      it: the white around the letters becomes Yellow exactly (#FFF200) and the letters'
+#      black pixels stay black, as many as before (screenshot); one Ctrl+Z takes the whole
+#      stroke back (no yellow, the text as it was), Ctrl+Y gives it back.
 # Needs docker. VERBOSE=1 prints the transcript; SHOTS=DIR saves screenshots.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -1757,6 +1764,31 @@ session() {
   keys -M ctrl y -m ctrl; shot arrow-redone; echo "arrow redone: $(title) same $(same "$before" "$(around)")"
   quit
 
+  echo "== 35 highlighter"
+  etch >>/tmp/app.log 2>&1 & sleep 3
+  keys -M ctrl 0 -m ctrl
+  tool() { python3 /tmp/a11y.py state $1 2>&1 | sed "s/^no toggle button.*/hidden/"; }
+  size() { python3 /tmp/a11y.py text | grep -A1 "^Size$" | tail -1; }
+  read mx my <<<"$(px centre)"
+  l=$((mx - 150)); t=$((my - 20))
+  # The band of the text: black of the letters, yellow of the highlight.
+  band() { echo "black $(px count /tmp/shot.png $((l - 4)) $((t - 2)) $((l + 200)) $((t + 30)) 000000) yellow $(px count /tmp/shot.png $((l - 4)) $((t - 2)) $((l + 200)) $((t + 30)) FFF200)"; }
+  keys t; python3 /scripts/dnd_helpers.py click $l $t; sleep 0.5
+  keys "Highlight me"; keys -k Return; sleep 0.5; shot highlight-text
+  text=$(band); echo "text: $text"
+  python3 /tmp/a11y.py press Yellow; sleep 0.5
+  keys h; echo "key h: highlighter $(tool Highlighter) brush $(tool Brush) size $(size)"
+  keys -M alt s -m alt; keys -M ctrl a -m ctrl; keys 30; keys -k Return
+  python3 /scripts/dnd_helpers.py drag $((l - 30)) $((t + 14)) $((l + 230)) $((t + 14)); sleep 0.5
+  shot highlight-drawn; marked=$(band); echo "marked: $marked"
+  black() { cut -d" " -f2 <<<"$1"; }
+  echo "letters kept: $(same "$(black "$text")" "$(black "$marked")")"
+  keys -M ctrl z -m ctrl; sleep 0.5; shot highlight-undone
+  echo "undone: same $(same "$text" "$(band)")"
+  keys -M ctrl y -m ctrl; sleep 0.5; shot highlight-redone
+  echo "redone: same $(same "$marked" "$(band)")"
+  quit
+
   echo "== 31 seams"
   # Each way a new etch, its renderer logged: the default one, then cairo (the software
   # renderer of GTK); at output scale 1, then 2, then 1.5.
@@ -2253,6 +2285,13 @@ check "34: ... and the release then draws nothing" "34 arrow" "^arrow released: 
 check "34: the release lands it as previewed, marking the title" "34 arrow" "^arrow drawn: • Untitled same yes above (all|[1-9][0-9]*/[0-9]+) below (all|[1-9][0-9]*/[0-9]+) past 0/[0-9]+$"
 check "34: one Ctrl+Z removes it entirely" "34 arrow" "^arrow undone: Untitled ink 0$"
 check "34: ... and Ctrl+Y gives it back" "34 arrow" "^arrow redone: • Untitled same yes$"
+# ETCH-30: the highlighter.
+check "35: the text typed is black on white" "35 highlighter" "^text: black [1-9][0-9]*/[0-9]+ yellow 0/[0-9]+$"
+check "35: H picks the highlighter, size 16" "35 highlighter" "^key h: highlighter on brush off size 16$"
+check "35: a drag across the text marks the white around it yellow" "35 highlighter" "^marked: black [1-9][0-9]*/[0-9]+ yellow [1-9][0-9]*/[0-9]+$"
+check "35: ... and the letters stay black, every pixel" "35 highlighter" "^letters kept: yes$"
+check "35: one Ctrl+Z takes the whole stroke back" "35 highlighter" "^undone: same yes$"
+check "35: ... and Ctrl+Y gives it back" "35 highlighter" "^redone: same yes$"
 absent "the app logs no errors or panics" "app log" "^etch:|panicked|CRITICAL"
 bench=$(section "8 bench" | sed -n "s/^bench: //p")
 if [ -z "$bench" ]; then echo "FAIL 8: --bench-stroke printed nothing"; fail=1; else
